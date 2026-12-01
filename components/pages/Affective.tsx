@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/services/api';
 import { createPortal } from 'react-dom';
@@ -47,6 +47,75 @@ interface GradeReportStudent {
   affective_score?: number | string;
   absent_count?: number;
   late_count?: number;
+}
+
+function AffectiveScoreInput({
+  value,
+  max,
+  onCommit,
+}: {
+  value: number;
+  max: number;
+  onCommit: (nextScore: number) => void;
+}) {
+  const [isFocused, setIsFocused] = useState(false);
+  const [draft, setDraft] = useState<string>(() => String(value));
+
+  useEffect(() => {
+    if (!isFocused) {
+      setDraft(String(value));
+    }
+  }, [value, isFocused]);
+
+  return (
+    <input
+      type="number"
+      step="0.5"
+      value={isFocused ? draft : value}
+      onFocus={(e) => {
+        setIsFocused(true);
+        setDraft(String(value));
+        e.target.select();
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        if (raw === '' || raw.endsWith('.')) return;
+        const parsed = parseFloat(raw);
+        if (!isNaN(parsed)) {
+          onCommit(parsed);
+        }
+      }}
+      onBlur={() => {
+        setIsFocused(false);
+        const trimmed = draft.trim();
+        if (trimmed === '') {
+          setDraft(String(value));
+          return;
+        }
+        const parsed = parseFloat(trimmed);
+        if (!isNaN(parsed)) {
+          const clamped = Math.round(Math.min(max, Math.max(0, parsed)) * 100) / 100;
+          setDraft(String(clamped));
+          if (clamped !== value) {
+            onCommit(clamped);
+          }
+        } else {
+          setDraft(String(value));
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.currentTarget.blur();
+        }
+      }}
+      onWheel={(e) => e.currentTarget.blur()}
+      className="form-input text-center font-black text-lg py-0.5 px-1 w-16 h-8 bg-indigo-50/50 dark:bg-slate-800 border-indigo-200 dark:border-slate-700 text-indigo-900 dark:text-indigo-200 rounded-lg"
+      min="0"
+      max={max}
+      aria-label="คะแนนจิตพิสัยนักเรียนคนนี้"
+    />
+  );
 }
 
 export default function Affective() {
@@ -102,20 +171,44 @@ export default function Affective() {
     [selectedClass, maxAffectiveWeight, absentDeduction, lateDeduction]
   );
 
+  // Per-student serialized & debounced save tracking to prevent bounce-back and out-of-order PUT races
+  const forceFreshRef = useRef(false);
+  const studentEditSeqRef = useRef<Map<string, number>>(new Map());
+  const lastSavedBaselineRef = useRef<Map<string, number>>(new Map());
+  const pendingSaveMapRef = useRef<Map<string, { score: number; queryKey: readonly unknown[]; classroomId: string }>>(new Map());
+  const debounceTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const inFlightStudentsRef = useRef<Set<string>>(new Set());
+
   // ─── Query: ดึงข้อมูลนักเรียนและสถิติพฤติกรรม ───
   const { data: students = [], isLoading: loadingStudents } = useQuery<Student[]>({
     queryKey: affectiveQueryKey,
     queryFn: async () => {
+      const freshSuffix = forceFreshRef.current ? '&fresh=1' : '';
+      forceFreshRef.current = false;
+
       const [studRes, gradesRes] = await Promise.all([
-        api.get(`/students?classroom_id=${selectedClass}&include_avatar=true`),
-        api.get(`/grades?classroom_id=${selectedClass}`)
+        api.get(`/students?classroom_id=${selectedClass}&include_avatar=true${freshSuffix}`),
+        api.get(`/grades?classroom_id=${selectedClass}${freshSuffix}`)
       ]);
 
       const rawStudents = studRes.data.data || [];
       const gradesData: GradeReportStudent[] = gradesRes.data.data || [];
+      const existingCached = queryClient.getQueryData<Student[]>(affectiveQueryKey);
+      const existingMap = new Map(existingCached?.map(s => [String(s.id), s.affective_score]) || []);
 
       return rawStudents.map((s: { id: string | number; name: string; student_code?: string; classroom_id?: string | number | null; affective_score: number | null; avatar?: string | null; grade_level?: string | null; branch?: string | null }) => {
-        const gradeInfo = gradesData.find(g => String(g.student_id) === String(s.id));
+        const sId = String(s.id);
+        const gradeInfo = gradesData.find(g => String(g.student_id) === sId);
+        const serverScore = s.affective_score !== null && s.affective_score !== undefined
+          ? Math.min(maxAffectiveWeight, Math.max(0, Number(s.affective_score)))
+          : Math.max(0, maxAffectiveWeight - ((gradeInfo?.absent_count || 0) * absentDeduction + (gradeInfo?.late_count || 0) * lateDeduction));
+
+        lastSavedBaselineRef.current.set(sId, serverScore);
+
+        // Preserve any locally pending/in-flight edit so background refetches never bounce the UI back
+        const hasPendingEdit = pendingSaveMapRef.current.has(sId) || inFlightStudentsRef.current.has(sId);
+        const activeScore = hasPendingEdit && existingMap.has(sId) ? existingMap.get(sId)! : serverScore;
+
         return {
           id: s.id,
           name: s.name,
@@ -124,9 +217,7 @@ export default function Affective() {
           branch: s.branch,
           classroom_id: s.classroom_id,
           avatar: s.avatar || (gradeInfo as any)?.avatar || null,
-          affective_score: s.affective_score !== null && s.affective_score !== undefined
-            ? Math.min(maxAffectiveWeight, Math.max(0, Number(s.affective_score)))
-            : Math.max(0, maxAffectiveWeight - ((gradeInfo?.absent_count || 0) * absentDeduction + (gradeInfo?.late_count || 0) * lateDeduction)),
+          affective_score: activeScore,
           absent_count: gradeInfo?.absent_count || 0,
           late_count: gradeInfo?.late_count || 0
         };
@@ -186,62 +277,101 @@ export default function Affective() {
     return { mean, highConductCount: highCount, atRiskCount: riskCount };
   }, [sectionScopedStudents, maxAffectiveWeight]);
 
-  // ─── Mutation: อัปเดตคะแนนจิตพิสัยนักเรียนรายคน ───
-  const updateScoreMutation = useMutation({
-    mutationKey: ['affective-update-score', selectedClass],
-    mutationFn: async ({ studentId, score }: { studentId: string | number; score: number }) => {
-      return api.put('/students/exams?type=behavior', {
-        scores: [{ student_id: studentId, affective_score: score }]
+  // ─── Serialized & debounced per-student affective score saver ───
+  const flushStudentSave = useCallback(async (studentIdStr: string) => {
+    const existingTimer = debounceTimersRef.current.get(studentIdStr);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      debounceTimersRef.current.delete(studentIdStr);
+    }
+
+    if (inFlightStudentsRef.current.has(studentIdStr)) {
+      return;
+    }
+
+    const pending = pendingSaveMapRef.current.get(studentIdStr);
+    if (!pending) return;
+    pendingSaveMapRef.current.delete(studentIdStr);
+
+    const seqAtDispatch = studentEditSeqRef.current.get(studentIdStr) ?? 0;
+    inFlightStudentsRef.current.add(studentIdStr);
+    setUpdatingStudentIds(prev => (prev[studentIdStr] ? prev : { ...prev, [studentIdStr]: true }));
+
+    try {
+      await api.put('/students/exams?type=behavior', {
+        scores: [{ student_id: studentIdStr, affective_score: pending.score }],
       });
-    },
-    onMutate: async ({ studentId, score }) => {
-      const targetQueryKey = affectiveQueryKey;
-      const classroomId = selectedClass;
-      await queryClient.cancelQueries({ queryKey: targetQueryKey });
-
-      const previousStudents = queryClient.getQueryData<Student[]>(targetQueryKey);
-      const previousScore = previousStudents?.find(s => String(s.id) === String(studentId))?.affective_score;
-
-      queryClient.setQueryData<Student[]>(
-        targetQueryKey,
-        old => old?.map(s => String(s.id) === String(studentId) ? { ...s, affective_score: score } : s)
-      );
-
-      setUpdatingStudentIds(prev => ({ ...prev, [studentId]: true }));
-
-      return { targetQueryKey, classroomId, previousScore };
-    },
-    onError: (_err, { studentId }, context) => {
-      toast.error('บันทึกคะแนนไม่สำเร็จ กรุณาลองใหม่');
-      if (context?.previousScore !== undefined) {
-        const rollbackScore = context.previousScore;
-        queryClient.setQueryData<Student[]>(
-          context.targetQueryKey,
-          old => old?.map(s => String(s.id) === String(studentId) ? { ...s, affective_score: rollbackScore } : s)
-        );
-      }
-      setUpdatingStudentIds(prev => ({ ...prev, [studentId]: false }));
-    },
-    onSuccess: (_data, { studentId }, context) => {
-      setUpdatingStudentIds(prev => ({ ...prev, [studentId]: false }));
-      queryClient.invalidateQueries({ queryKey: ['grades', context?.classroomId ?? selectedClass] });
+      lastSavedBaselineRef.current.set(studentIdStr, pending.score);
+      // Mark dependent caches stale without forcing a refetch of affective-students that could bounce
+      queryClient.invalidateQueries({ queryKey: ['grades', pending.classroomId] });
       queryClient.invalidateQueries({ queryKey: ['students'] });
-    },
-    onSettled: (_data, _err, _vars, context) => {
-      const classroomId = context?.classroomId ?? selectedClass;
-      if (queryClient.isMutating({ mutationKey: ['affective-update-score', classroomId] }) <= 1) {
-        queryClient.invalidateQueries({ queryKey: ['affective-students', classroomId] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    } catch {
+      // Roll back only if user hasn't made a newer edit for this student
+      if ((studentEditSeqRef.current.get(studentIdStr) ?? 0) === seqAtDispatch && !pendingSaveMapRef.current.has(studentIdStr)) {
+        const rollbackScore = lastSavedBaselineRef.current.get(studentIdStr);
+        if (rollbackScore !== undefined) {
+          queryClient.setQueryData<Student[]>(
+            pending.queryKey,
+            old => old?.map(s => String(s.id) === studentIdStr ? { ...s, affective_score: rollbackScore } : s)
+          );
+        }
+        toast.error('บันทึกคะแนนไม่สำเร็จ กรุณาลองใหม่');
       }
-    },
-  });
+    } finally {
+      inFlightStudentsRef.current.delete(studentIdStr);
+      if (pendingSaveMapRef.current.has(studentIdStr)) {
+        // User updated score again while request was in flight — flush sequentially
+        void flushStudentSave(studentIdStr);
+      } else {
+        setUpdatingStudentIds(prev => {
+          if (!prev[studentIdStr]) return prev;
+          const next = { ...prev };
+          delete next[studentIdStr];
+          return next;
+        });
+      }
+    }
+  }, [queryClient]);
+
+  // Flush any pending debounced saves when switching classrooms or leaving the page
+  useEffect(() => {
+    const timers = debounceTimersRef.current;
+    const pendingMap = pendingSaveMapRef.current;
+    return () => {
+      for (const timer of timers.values()) {
+        clearTimeout(timer);
+      }
+      timers.clear();
+      if (pendingMap.size > 0) {
+        for (const studentIdStr of Array.from(pendingMap.keys())) {
+          void flushStudentSave(studentIdStr);
+        }
+      }
+    };
+  }, [selectedClass, flushStudentSave]);
 
   // ─── Mutation: อัปเดตคะแนนทั้งห้อง ───
   const updateBatchScoresMutation = useMutation({
     mutationFn: async (batchScores: { student_id: string | number; affective_score: number }[]) => {
+      // Clear any pending per-student debounced edits for students included in this batch
+      for (const item of batchScores) {
+        const sId = String(item.student_id);
+        const timer = debounceTimersRef.current.get(sId);
+        if (timer) {
+          clearTimeout(timer);
+          debounceTimersRef.current.delete(sId);
+        }
+        pendingSaveMapRef.current.delete(sId);
+        studentEditSeqRef.current.set(sId, (studentEditSeqRef.current.get(sId) ?? 0) + 1);
+      }
       return api.put('/students/exams?type=behavior', { scores: batchScores });
     },
     onSuccess: (_data, batchScores) => {
       const scoreMap = new Map(batchScores.map(item => [String(item.student_id), item.affective_score]));
+      batchScores.forEach(item => {
+        lastSavedBaselineRef.current.set(String(item.student_id), item.affective_score);
+      });
       queryClient.setQueryData<Student[]>(
         affectiveQueryKey,
         old => old?.map(s => {
@@ -249,9 +379,11 @@ export default function Affective() {
           return updated !== undefined ? { ...s, affective_score: updated } : s;
         })
       );
+      forceFreshRef.current = true;
       queryClient.invalidateQueries({ queryKey: ['affective-students', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['grades', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['students'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
     onError: () => {
       toast.error('บันทึกคะแนนกลุ่มไม่สำเร็จ');
@@ -276,6 +408,7 @@ export default function Affective() {
       }
     },
     onSuccess: async (_, variables) => {
+      forceFreshRef.current = true;
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['classrooms'] }),
         queryClient.invalidateQueries({ queryKey: ['affective-students'] }),
@@ -290,17 +423,46 @@ export default function Affective() {
     },
   });
 
-  const clampAffectiveScore = (value: number) =>
-    Math.round(Math.min(maxAffectiveWeight, Math.max(0, value)) * 100) / 100;
+  const clampAffectiveScore = useCallback(
+    (value: number) => Math.round(Math.min(maxAffectiveWeight, Math.max(0, value)) * 100) / 100,
+    [maxAffectiveWeight]
+  );
 
-  // Handle score updates for a student
-  const updateStudentScore = (studentId: string | number, newScore: number) => {
+  // Synchronously update optimistic cache and schedule debounced serialized save
+  const updateStudentScore = useCallback((studentId: string | number, newScore: number) => {
+    const sId = String(studentId);
     const clampedScore = clampAffectiveScore(newScore);
-    updateScoreMutation.mutate({ studentId, score: clampedScore });
-  };
+    const targetQueryKey = affectiveQueryKey;
+    const classroomId = selectedClass;
 
-  // Adjust score by value (+/-)
-  const handleScoreAdjust = (studentId: string | number, currentScore: number, amount: number, presetLabel?: string) => {
+    studentEditSeqRef.current.set(sId, (studentEditSeqRef.current.get(sId) ?? 0) + 1);
+    queryClient.setQueryData<Student[]>(
+      targetQueryKey,
+      old => old?.map(s => String(s.id) === sId ? { ...s, affective_score: clampedScore } : s)
+    );
+
+    pendingSaveMapRef.current.set(sId, {
+      score: clampedScore,
+      queryKey: targetQueryKey,
+      classroomId,
+    });
+
+    const existingTimer = debounceTimersRef.current.get(sId);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+    }
+    const timer = setTimeout(() => {
+      void flushStudentSave(sId);
+    }, 300);
+    debounceTimersRef.current.set(sId, timer);
+  }, [affectiveQueryKey, clampAffectiveScore, flushStudentSave, queryClient, selectedClass]);
+
+  // Adjust score by value (+/-), always reading the latest cached score so rapid clicks stack cleanly
+  const handleScoreAdjust = useCallback((studentId: string | number, fallbackScore: number, amount: number, presetLabel?: string) => {
+    const sId = String(studentId);
+    const cachedList = queryClient.getQueryData<Student[]>(affectiveQueryKey);
+    const latestStudent = cachedList?.find(s => String(s.id) === sId);
+    const currentScore = latestStudent ? latestStudent.affective_score : fallbackScore;
     const clamped = clampAffectiveScore(currentScore + amount);
 
     if (clamped === currentScore) {
@@ -321,7 +483,7 @@ export default function Affective() {
         toast.error(`หักคะแนนจิตพิสัย: ${presetLabel} (${amount})`, { icon: '⚠️', duration: 1800 });
       }
     }
-  };
+  }, [affectiveQueryKey, clampAffectiveScore, maxAffectiveWeight, queryClient, updateStudentScore]);
 
   // Global Action: Set all students to max score (เคารพขอบเขตห้องย่อยที่เลือก)
   const handleResetAllToMax = () => {
@@ -779,9 +941,9 @@ export default function Affective() {
                         {/* Plus / Minus Stepper */}
                         <div className="flex items-center gap-2">
                           <button
+                            type="button"
                             onClick={() => handleScoreAdjust(s.id, s.affective_score, -1, 'ลบ 1 คะแนน')}
-                            disabled={isUpdating}
-                            className="w-8 h-8 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 hover:bg-rose-500 hover:text-white flex items-center justify-center transition-all shadow-sm active:scale-95 disabled:opacity-40"
+                            className="w-8 h-8 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 hover:bg-rose-500 hover:text-white flex items-center justify-center transition-all shadow-sm active:scale-95 cursor-pointer"
                             title="หัก 1 คะแนน"
                             aria-label="หัก 1 คะแนน"
                           >
@@ -790,18 +952,10 @@ export default function Affective() {
 
                           {/* Score Input Display */}
                           <div className="flex items-center gap-1 text-center">
-                            <input
-                              type="number"
-                              step="0.5"
+                            <AffectiveScoreInput
                               value={s.affective_score}
-                              onChange={(e) => {
-                                const val = e.target.value === '' ? 0 : parseFloat(e.target.value);
-                                if (!isNaN(val)) updateStudentScore(s.id, val);
-                              }}
-                              className="form-input text-center font-black text-lg py-0.5 px-1 w-16 h-8 bg-indigo-50/50 dark:bg-slate-800 border-indigo-200 dark:border-slate-700 text-indigo-900 dark:text-indigo-200 rounded-lg"
-                              min="0"
                               max={maxAffectiveWeight}
-                              aria-label="คะแนนจิตพิสัยนักเรียนคนนี้"
+                              onCommit={(val) => updateStudentScore(s.id, val)}
                             />
                             <span className="text-xs text-slate-500 dark:text-slate-400 font-semibold">/ {maxAffectiveWeight}</span>
                             {isUpdating && (
@@ -810,9 +964,9 @@ export default function Affective() {
                           </div>
 
                           <button
+                            type="button"
                             onClick={() => handleScoreAdjust(s.id, s.affective_score, 1, 'บวก 1 คะแนน')}
-                            disabled={isUpdating}
-                            className="w-8 h-8 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500 hover:text-white flex items-center justify-center transition-all shadow-sm active:scale-95 disabled:opacity-40"
+                            className="w-8 h-8 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500 hover:text-white flex items-center justify-center transition-all shadow-sm active:scale-95 cursor-pointer"
                             title="บวก 1 คะแนน"
                             aria-label="บวก 1 คะแนน"
                           >
@@ -845,9 +999,9 @@ export default function Affective() {
                           {positivePresets.map((p, idx) => (
                             <button
                               key={idx}
+                              type="button"
                               onClick={() => handleScoreAdjust(s.id, s.affective_score, p.value, p.label)}
-                              disabled={isUpdating}
-                              className="px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[10px] font-semibold transition-all active:scale-95 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+                              className="px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[10px] font-semibold transition-all active:scale-95 flex items-center gap-1 cursor-pointer"
                             >
                               <span>{p.icon}</span>
                               <span>{p.label} (+{p.value})</span>
@@ -863,9 +1017,9 @@ export default function Affective() {
                           {negativePresets.map((p, idx) => (
                             <button
                               key={idx}
+                              type="button"
                               onClick={() => handleScoreAdjust(s.id, s.affective_score, p.value, p.label)}
-                              disabled={isUpdating}
-                              className="px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[10px] font-semibold transition-all active:scale-95 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+                              className="px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[10px] font-semibold transition-all active:scale-95 flex items-center gap-1 cursor-pointer"
                             >
                               <span>{p.icon}</span>
                               <span>{p.label} ({p.value})</span>

@@ -110,15 +110,22 @@ export const GET = withAuth(async (request, user) => {
     'students:list',
     `${classroomId || 'all'}:${branch || ''}:${gradeLevel || ''}:${search || ''}:${includeAvatar ? '1' : '0'}`
   );
+  const bypassCache = searchParams.get('fresh') === '1';
 
-  const mappedStudents = await getOrSetCache(cacheKey, 45, async () => {
+  const fetchStudents = async () => {
     const students = await prisma.student.findMany({
       where,
       select: selectFields,
       orderBy: [{ gradeLevel: 'asc' }, { studentCode: 'asc' }, { name: 'asc' }],
     });
     return students.map((s) => formatStudentListItem(includeAvatar ? withAvatarUrl(s) : s));
-  });
+  };
+
+  if (bypassCache) {
+    invalidateCache(cacheKey);
+  }
+
+  const mappedStudents = await getOrSetCache(cacheKey, 45, fetchStudents);
 
   return NextResponse.json({ data: mappedStudents });
 }, 'Failed to get students');

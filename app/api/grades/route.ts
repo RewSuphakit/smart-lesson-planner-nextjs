@@ -52,8 +52,13 @@ export const GET = withAuth(async (request, user) => {
 
   // Report cache (45s). Invalidated via the broad `grades` prefix on attendance/score/student/classroom writes.
   const reportCacheKey = userCacheKey(user.id, 'grades:report', numericClassroomId, searchParams.get('weeks') ?? '');
-  const cachedReport = memoryCache.get<Record<string, unknown>>(reportCacheKey);
-  if (cachedReport) return NextResponse.json(cachedReport);
+  const bypassCache = searchParams.get('fresh') === '1';
+  if (!bypassCache) {
+    const cachedReport = memoryCache.get<Record<string, unknown>>(reportCacheKey);
+    if (cachedReport) return NextResponse.json(cachedReport);
+  } else {
+    memoryCache.delete(reportCacheKey);
+  }
 
   // Get report weights & settings via centralized gradeCalculator
   const weightsConfig = extractClassroomWeights(classroom);
