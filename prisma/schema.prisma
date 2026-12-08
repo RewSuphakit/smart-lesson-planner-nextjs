@@ -50,13 +50,6 @@ enum ExamStatus {
   incomplete    // ม.ส. (ไม่สมบูรณ์)
 }
 
-enum SubmissionStatus {
-  missing     // ยังไม่ส่ง / ค้างส่ง
-  submitted   // ส่งแล้ว
-  late        // ส่งช้า
-  excused     // ยกเว้น
-}
-
 // ==================== Users ====================
 model User {
   id        Int      @id @default(autoincrement())
@@ -221,19 +214,15 @@ model GradeCriteria {
 
 // ==================== Score Structures ====================
 model ScoreStructure {
-  id                 Int       @id @default(autoincrement())
-  classroomId        Int       @map("classroom_id")
-  lessonNumber       Int       @map("lesson_number")
-  lessonName         String?   @map("lesson_name") @db.VarChar(255)
-  assignmentTitle    String?   @map("assignment_title") @db.VarChar(255)
-  assignmentDesc     String?   @map("assignment_desc") @db.Text
-  dueDate            DateTime? @map("due_date") @db.Date
-  isPublished        Boolean   @default(true) @map("is_published")
-  maxAssignmentScore Decimal?  @default(0) @map("max_assignment_score") @db.Decimal(5, 2)
-  maxPostTestScore   Decimal?  @default(0) @map("max_post_test_score") @db.Decimal(5, 2)
-  hours              Int?      @default(1)
-  createdAt          DateTime  @default(now()) @map("created_at")
-  updatedAt          DateTime  @updatedAt @map("updated_at")
+  id                 Int      @id @default(autoincrement())
+  classroomId        Int      @map("classroom_id")
+  lessonNumber       Int      @map("lesson_number")
+  lessonName         String?  @map("lesson_name") @db.VarChar(255)
+  maxAssignmentScore Decimal? @default(0) @map("max_assignment_score") @db.Decimal(5, 2)
+  maxPostTestScore   Decimal? @default(0) @map("max_post_test_score") @db.Decimal(5, 2)
+  hours              Int?     @default(1)
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
 
   classroom Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
 
@@ -244,24 +233,20 @@ model ScoreStructure {
 
 // ==================== Student Scores ====================
 model StudentScore {
-  id               Int              @id @default(autoincrement())
-  studentId        Int              @map("student_id")
-  classroomId      Int              @map("classroom_id")
-  lessonNumber     Int              @map("lesson_number")
-  assignmentScore  Decimal?         @default(0) @map("assignment_score") @db.Decimal(5, 2)
-  postTestScore    Decimal?         @default(0) @map("post_test_score") @db.Decimal(5, 2)
-  submissionStatus SubmissionStatus @default(missing) @map("submission_status")
-  submittedAt      DateTime?        @map("submitted_at")
-  submissionNote   String?          @map("submission_note") @db.VarChar(500)
-  createdAt        DateTime         @default(now()) @map("created_at")
-  updatedAt        DateTime         @updatedAt @map("updated_at")
+  id              Int      @id @default(autoincrement())
+  studentId       Int      @map("student_id")
+  classroomId     Int      @map("classroom_id")
+  lessonNumber    Int      @map("lesson_number")
+  assignmentScore Decimal? @default(0) @map("assignment_score") @db.Decimal(5, 2)
+  postTestScore   Decimal? @default(0) @map("post_test_score") @db.Decimal(5, 2)
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
 
   student   Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
   classroom Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
 
   @@unique([studentId, classroomId, lessonNumber], map: "unique_student_score")
   @@index([classroomId, lessonNumber], map: "idx_student_scores_classroom_lesson")
-  @@index([classroomId, lessonNumber, submissionStatus], map: "idx_student_scores_submission_status")
   @@index([classroomId, studentId], map: "idx_student_scores_classroom_student")
   @@map("student_scores")
 }
