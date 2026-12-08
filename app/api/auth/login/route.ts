@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import prisma, { withDbRetry } from '@/lib/prisma';
-import { generateToken, setAuthCookie } from '@/lib/auth';
+import { generateToken, setAuthCookie, maskEmail } from '@/lib/auth';
 import { LoginSchema, validateRequestBody } from '@/lib/validation';
 import { protectRequest, authLimiter } from '@/lib/arcjet';
 import { verifyTurnstileToken } from '@/lib/turnstile';
@@ -61,7 +61,7 @@ export async function POST(request: NextRequest) {
     const response = NextResponse.json({
       message: 'Login successful',
       token,
-      user: { id: user.id, email: user.email, name: user.name, role: user.role, avatar: user.avatar },
+      user: { id: user.id, email: maskEmail(user.email), name: user.name, role: user.role, avatar: user.avatar },
     });
 
     setAuthCookie(response, token, rememberMe);

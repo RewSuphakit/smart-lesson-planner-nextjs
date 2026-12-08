@@ -23,6 +23,7 @@ import { resolveTargetWeeks, resolveCurrentTeachingWeek } from '@/lib/semester';
 import { decryptIfPresent, encryptIfPresent } from '@/lib/encryption';
 import { getOrSetCache, invalidateCache } from '@/lib/cache';
 import { getAttendanceConfig, computeAbsentConversion } from '@/lib/formatters';
+import { resolveSubmissionStatus, isSubmissionMissing } from '@/lib/submissionStatus';
 import {
   extractClassroomWeights,
   normalizeGradeCriteria,
@@ -991,11 +992,15 @@ async function handleMissingTasksQuery(
     timetableDays,
   });
 
-  const scoresMap = new Map<number, { assignmentScore: number | null; postTestScore: number | null }>();
+  const scoresMap = new Map<
+    number,
+    { assignmentScore: number | null; postTestScore: number | null; submissionStatus?: string | null }
+  >();
   for (const sc of studentScores) {
     scoresMap.set(sc.lessonNumber, {
       assignmentScore: sc.assignmentScore !== null ? Number(sc.assignmentScore) : null,
       postTestScore: sc.postTestScore !== null ? Number(sc.postTestScore) : null,
+      submissionStatus: sc.submissionStatus,
     });
   }
 
@@ -1012,6 +1017,8 @@ async function handleMissingTasksQuery(
     const st = structureMap.get(w);
     const sc = scoresMap.get(w);
 
+    if (st && st.isPublished === false && !sc) continue;
+
     const maxAssignment = st ? Number(st.maxAssignmentScore ?? 0) : 10;
     const maxPostTest = st ? Number(st.maxPostTestScore ?? 0) : 10;
     const assignmentScore = sc?.assignmentScore ?? null;
@@ -1020,10 +1027,14 @@ async function handleMissingTasksQuery(
     const hasAssignment = maxAssignment > 0;
     const hasPostTest = maxPostTest > 0;
 
-    const isMissingAssignment = hasAssignment && (assignmentScore === null || assignmentScore === 0);
+    const submissionStatus = resolveSubmissionStatus({
+      submissionStatus: sc?.submissionStatus,
+      assignmentScore,
+    });
+    const isMissingAssignment = isSubmissionMissing(submissionStatus, maxAssignment);
     const isMissingPostTest = hasPostTest && (postTestScore === null || postTestScore === 0);
 
-    if (hasAssignment) {
+    if (hasAssignment && submissionStatus !== 'excused') {
       if (isMissingAssignment) {
         totalMissing++;
       } else {
@@ -1042,7 +1053,7 @@ async function handleMissingTasksQuery(
     if (isMissingAssignment || isMissingPostTest) {
       missingWeeks.push({
         lessonNumber: w,
-        lessonName: st?.lessonName || `สัปดาห์ที่ ${w}`,
+        lessonName: st?.assignmentTitle || st?.lessonName || `สัปดาห์ที่ ${w}`,
         missingAssignment: isMissingAssignment,
         missingPostTest: isMissingPostTest,
         maxAssignmentScore: maxAssignment,

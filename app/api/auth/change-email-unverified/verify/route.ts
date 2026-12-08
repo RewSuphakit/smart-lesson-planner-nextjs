@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { generateToken, setAuthCookie } from '@/lib/auth';
+import { generateToken, setAuthCookie, maskEmail } from '@/lib/auth';
 import { protectRequest, authLimiter } from '@/lib/arcjet';
 import { verifyOtp } from '@/lib/email';
+import { invalidateCache, userCacheKey } from '@/lib/cache';
 
 export async function POST(request: NextRequest) {
   try {
@@ -158,14 +159,18 @@ export async function POST(request: NextRequest) {
 
     const token = generateToken({
       id: updatedUser.id,
-      email: updatedUser.email,
       role: updatedUser.role,
     });
+
+    invalidateCache(userCacheKey(updatedUser.id, 'profile'));
 
     const response = NextResponse.json({
       message: 'เปลี่ยนเป็นอีเมลจริงและเปิดใช้งานบัญชีสำเร็จเรียบร้อย! ข้อมูลเดิมทั้งหมดของคุณยังคงอยู่ครบถ้วน 🎉',
       token,
-      user: updatedUser,
+      user: {
+        ...updatedUser,
+        email: maskEmail(updatedUser.email),
+      },
     });
 
     setAuthCookie(response, token);

@@ -45,8 +45,10 @@ describe('calculateAffectiveScore', () => {
     expect(calculateAffectiveScore({ baseScore: NaN, absentCount: 1, lateCount: 0 })).toBe(18);
   });
 
-  it('falls back to 20 when maxWeight is 0 or NaN-like', () => {
-    expect(calculateAffectiveScore({ maxWeight: 0, absentCount: 0, lateCount: 0 })).toBe(20);
+  it('allows maxWeight of 0 and falls back to 20 when maxWeight is NaN or negative', () => {
+    expect(calculateAffectiveScore({ maxWeight: 0, absentCount: 0, lateCount: 0 })).toBe(0);
+    expect(calculateAffectiveScore({ maxWeight: NaN, absentCount: 0, lateCount: 0 })).toBe(20);
+    expect(calculateAffectiveScore({ maxWeight: -5, absentCount: 0, lateCount: 0 })).toBe(20);
   });
 
   it('allows zero deductions explicitly', () => {

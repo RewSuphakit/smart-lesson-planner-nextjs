@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { generateToken, setAuthCookie } from '@/lib/auth';
+import { generateToken, setAuthCookie, maskEmail } from '@/lib/auth';
 import { protectRequest, authLimiter } from '@/lib/arcjet';
 import { verifyOtp } from '@/lib/email';
 import { invalidateCache, userCacheKey } from '@/lib/cache';
@@ -118,7 +118,7 @@ export async function POST(request: NextRequest) {
     const response = NextResponse.json({
       message: 'ยืนยันอีเมลและเปิดใช้งานบัญชีสำเร็จ!',
       token,
-      user: updatedUser,
+      user: { ...updatedUser, email: maskEmail(updatedUser.email) },
     });
 
     setAuthCookie(response, token);

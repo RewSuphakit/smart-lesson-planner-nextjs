@@ -298,8 +298,10 @@ export default function Attendance({
   // Ref to track which classroom+date combination has been initialized
   const initializedClassAndDate = useRef<string>('');
   const dirtyManualIdsRef = useRef<Set<string>>(new Set());
-  const attendanceRef = useRef<Record<string, string>>({});
-  attendanceRef.current = attendance;
+  const attendanceRef = useRef<Record<string, string>>(attendance);
+  useEffect(() => {
+    attendanceRef.current = attendance;
+  }, [attendance]);
 
   // Sync classroom stats query into local state
   useEffect(() => {

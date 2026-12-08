@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { OAuth2Client } from 'google-auth-library';
 import prisma, { withDbRetry } from '@/lib/prisma';
-import { generateToken, setAuthCookie } from '@/lib/auth';
+import { generateToken, setAuthCookie, maskEmail } from '@/lib/auth';
 import { protectRequest, authLimiter } from '@/lib/arcjet';
 import { invalidateCache, userCacheKey } from '@/lib/cache';
 
@@ -139,7 +139,7 @@ export async function POST(request: NextRequest) {
     const response = NextResponse.json({
       message: 'Google login successful',
       token,
-      user: { id: user.id, email: user.email, name: user.name, role: user.role, avatar: user.avatar },
+      user: { id: user.id, email: maskEmail(user.email), name: user.name, role: user.role, avatar: user.avatar },
     });
 
     setAuthCookie(response, token);

@@ -287,6 +287,9 @@ export function formatScoreResponse(s: {
   lessonNumber: number;
   assignmentScore?: unknown;
   postTestScore?: unknown;
+  submissionStatus?: string | null;
+  submittedAt?: Date | null;
+  submissionNote?: string | null;
   createdAt?: Date;
   updatedAt?: Date;
 }) {
@@ -297,6 +300,9 @@ export function formatScoreResponse(s: {
     lesson_number: s.lessonNumber,
     assignment_score: s.assignmentScore != null ? Number(s.assignmentScore) : null,
     post_test_score: s.postTestScore != null ? Number(s.postTestScore) : null,
+    submission_status: s.submissionStatus ?? 'missing',
+    submitted_at: s.submittedAt ? s.submittedAt.toISOString() : null,
+    submission_note: s.submissionNote ?? null,
     created_at: s.createdAt,
     updated_at: s.updatedAt,
   };
@@ -310,6 +316,10 @@ export function formatScoreStructureResponse(s: {
   classroomId: number;
   lessonNumber: number;
   lessonName?: string | null;
+  assignmentTitle?: string | null;
+  assignmentDesc?: string | null;
+  dueDate?: Date | null;
+  isPublished?: boolean;
   maxAssignmentScore?: unknown;
   maxPostTestScore?: unknown;
   hours?: number | null;
@@ -321,6 +331,10 @@ export function formatScoreStructureResponse(s: {
     classroom_id: s.classroomId,
     lesson_number: s.lessonNumber,
     lesson_name: s.lessonName ?? null,
+    assignment_title: s.assignmentTitle ?? null,
+    assignment_desc: s.assignmentDesc ?? null,
+    due_date: s.dueDate ? s.dueDate.toISOString().split('T')[0] : null,
+    is_published: s.isPublished ?? true,
     max_assignment_score: s.maxAssignmentScore ?? null,
     max_post_test_score: s.maxPostTestScore ?? null,
     hours: s.hours ?? null,

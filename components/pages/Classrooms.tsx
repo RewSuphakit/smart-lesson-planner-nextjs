@@ -50,6 +50,7 @@ interface ClassroomCardProps {
   c: Classroom;
   i: number;
   colors: string[];
+  todayStr: string;
   onEdit: (c: Classroom) => void;
   onDelete: (id: string) => void;
   onTogglePortal: (c: Classroom) => void;
@@ -105,13 +106,10 @@ function getSemesterStatus(
   startDateStr: string | null | undefined,
   endDateStr: string | null | undefined,
   totalWeeks: number,
-  currentWeek: number | null | undefined
+  currentWeek: number | null | undefined,
+  todayStr: string
 ) {
   if (!startDateStr) return null;
-  const now = new Date();
-  const thaiOffsetMs = 7 * 60 * 60 * 1000;
-  const nowThai = new Date(now.getTime() + thaiOffsetMs);
-  const todayStr = nowThai.toISOString().split('T')[0];
 
   if (currentWeek) {
     return {
@@ -137,7 +135,7 @@ function getSemesterStatus(
   };
 }
 
-function ClassroomCard({ c, onEdit, onDelete, onTogglePortal, isTogglingPortal }: ClassroomCardProps) {
+function ClassroomCard({ c, todayStr, onEdit, onDelete, onTogglePortal, isTogglingPortal }: ClassroomCardProps) {
   const isPvs = c.curriculum_type === 'pvs';
   const isCustom = c.curriculum_type === 'custom';
   const weeks = c.total_weeks || (isPvs ? 15 : 18);
@@ -148,15 +146,14 @@ function ClassroomCard({ c, onEdit, onDelete, onTogglePortal, isTogglingPortal }
     weeks,
     c.current_week || (() => {
       if (!c.semester_start_date) return null;
-      const nowThai = new Date(Date.now() + 7 * 60 * 60 * 1000);
-      const todayStr = nowThai.toISOString().split('T')[0];
       if (todayStr < c.semester_start_date || (endDate && todayStr > endDate)) return null;
       const startMs = new Date(`${c.semester_start_date}T00:00:00Z`).getTime();
       const todayMs = new Date(`${todayStr}T00:00:00Z`).getTime();
       if (Number.isNaN(startMs) || Number.isNaN(todayMs) || todayMs < startMs) return null;
       const diffDays = Math.floor((todayMs - startMs) / (1000 * 60 * 60 * 24));
       return Math.min(weeks, Math.max(1, Math.floor(diffDays / 7) + 1));
-    })()
+    })(),
+    todayStr
   );
   const isPortalEnabled = c.is_portal_enabled !== false;
 
@@ -287,6 +284,7 @@ export default function Classrooms({
 } = {}) {
   const queryClient = useQueryClient();
   const { activeSemester } = useSemester();
+  const [todayStr] = useState(() => new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().split('T')[0]);
 
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
@@ -780,6 +778,7 @@ export default function Classrooms({
             c={c}
             i={i}
             colors={colors}
+            todayStr={todayStr}
             onEdit={handleEdit}
             onDelete={handleDelete}
             onTogglePortal={handleTogglePortal}

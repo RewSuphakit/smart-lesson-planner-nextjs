@@ -1,7 +1,7 @@
 import { cache } from 'react';
 import { cookies } from 'next/headers';
 import prisma, { withDbRetry } from '@/lib/prisma';
-import { verifyToken } from '@/lib/auth';
+import { verifyToken, maskEmail } from '@/lib/auth';
 import { getOrSetCache, userCacheKey } from '@/lib/cache';
 import { fetchDashboardData, getEmptyDashboardData, type DashboardData } from '@/lib/dashboard';
 import { getActiveSemesterId } from '@/lib/semester';
@@ -86,7 +86,7 @@ export const getServerSession = cache(async (): Promise<ServerSessionResult> => 
       return { user: null };
     }
 
-    let authUser: { id: number; email: string; role: string };
+    let authUser: { id: number; role: string };
     try {
       authUser = verifyToken(token);
     } catch {
@@ -122,7 +122,7 @@ export const getServerSession = cache(async (): Promise<ServerSessionResult> => 
           if (!dbUser) return null;
           return {
             id: dbUser.id,
-            email: dbUser.email,
+            email: dbUser.emailVerified ? maskEmail(dbUser.email) : dbUser.email,
             name: dbUser.name,
             role: dbUser.role,
             avatar: dbUser.avatar,

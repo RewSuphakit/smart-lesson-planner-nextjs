@@ -139,21 +139,22 @@ export class MemoryCache {
       return existingPromise;
     }
 
-    let promise!: Promise<T>;
-    promise = (async () => {
+    const state: { promise?: Promise<T> } = {};
+    const promise = (async () => {
       try {
         const freshData = await fetcher();
         // Only store in cache if the in-flight entry wasn't invalidated while fetching
-        if (this.inFlight.get(key) === promise) {
+        if (this.inFlight.get(key) === state.promise) {
           this.set(key, freshData, ttlSeconds);
         }
         return freshData;
       } finally {
-        if (this.inFlight.get(key) === promise) {
+        if (this.inFlight.get(key) === state.promise) {
           this.inFlight.delete(key);
         }
       }
     })();
+    state.promise = promise;
 
     this.inFlight.set(key, promise);
     return promise;

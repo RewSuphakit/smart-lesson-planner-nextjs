@@ -141,45 +141,61 @@ export default function ProfilePage() {
     }
   };
 
-  // Initialize from user or fetch profile
+  // Initialize from SSR/AuthContext user first to avoid redundant `/api/auth/profile` fetch
   useEffect(() => {
+    const applyUserProfile = (u: NonNullable<typeof user>) => {
+      setName(u.name || '');
+      const initialAvatar = u.avatar || getDefaultAvatar(u.id);
+      setSelectedAvatar(initialAvatar);
+      if (isImageUrl(initialAvatar)) {
+        setAvatarType('upload');
+        if (initialAvatar.includes('googleusercontent.com')) {
+          setGoogleAvatar(initialAvatar);
+        }
+      } else if (!ANIMAL_AVATARS.includes(initialAvatar) && !TEACHER_EMOJIS.includes(initialAvatar)) {
+        setAvatarType('emoji');
+        setIsCustomAvatar(true);
+        setCustomAvatar(initialAvatar);
+      } else {
+        setAvatarType('emoji');
+        if (TEACHER_EMOJIS.includes(initialAvatar)) {
+          setEmojiCategory('teacher');
+        }
+      }
+      if (u.createdAt) {
+        setCreatedAt(u.createdAt);
+      }
+      setHasPassword(u.hasPassword ?? true);
+      setIsGoogleUser(u.isGoogleUser ?? false);
+    };
+
+    if (user && user.hasPassword !== undefined && user.createdAt !== undefined) {
+      applyUserProfile(user);
+      setLoadingInitial(false);
+      return;
+    }
+
+    let cancelled = false;
     const fetchProfile = async () => {
       try {
         const res = await api.get('/auth/profile');
         const u = res.data.user;
-        if (u) {
-          setName(u.name || '');
-          const initialAvatar = u.avatar || getDefaultAvatar(u.id);
-          setSelectedAvatar(initialAvatar);
-          if (isImageUrl(initialAvatar)) {
-            setAvatarType('upload');
-            if (initialAvatar.includes('googleusercontent.com')) {
-              setGoogleAvatar(initialAvatar);
-            }
-          } else if (!ANIMAL_AVATARS.includes(initialAvatar) && !TEACHER_EMOJIS.includes(initialAvatar)) {
-            setAvatarType('emoji');
-            setIsCustomAvatar(true);
-            setCustomAvatar(initialAvatar);
-          } else {
-            setAvatarType('emoji');
-            if (TEACHER_EMOJIS.includes(initialAvatar)) {
-              setEmojiCategory('teacher');
-            }
-          }
-          if (u.createdAt) {
-            setCreatedAt(u.createdAt);
-          }
-          setHasPassword(u.hasPassword ?? true);
-          setIsGoogleUser(u.isGoogleUser ?? false);
+        if (u && !cancelled) {
+          applyUserProfile(u);
         }
       } catch (err) {
         console.error('Failed to load profile:', err);
       } finally {
-        setLoadingInitial(false);
+        if (!cancelled) {
+          setLoadingInitial(false);
+        }
       }
     };
     fetchProfile();
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   // Handle client-side image compression & selection
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -498,7 +514,7 @@ export default function ProfilePage() {
                       </div>
                       <input
                         id="email-display"
-                        type="email"
+                        type="text"
                         value={user?.email || ''}
                         disabled
                         className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-100/80 border border-slate-200 text-sm text-slate-700 font-medium cursor-not-allowed select-none"
@@ -1203,13 +1219,13 @@ export default function ProfilePage() {
               ) : (
                 <div className="space-y-1.5">
                   <label className="block text-xs font-bold text-slate-700">
-                    พิมพ์ยืนยันด้วยอีเมล <span className="text-rose-600 font-mono select-all font-extrabold">{user?.email}</span> หรือคำว่า <span className="text-rose-600 font-mono font-extrabold">ลบบัญชี</span> <span className="text-rose-500">*</span>
+                    พิมพ์คำว่า <span className="text-rose-600 font-mono select-all font-extrabold">ลบบัญชี</span> หรือระบุอีเมลจริงของคุณเพื่อยืนยัน <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="text"
                     value={deleteConfirmation}
                     onChange={(e) => setDeleteConfirmation(e.target.value)}
-                    placeholder={user?.email || 'ลบบัญชี'}
+                    placeholder="ลบบัญชี"
                     required
                     autoFocus
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 focus:outline-none focus:ring-2 focus:ring-rose-500/30 focus:border-rose-500 text-sm"

@@ -43,6 +43,7 @@ const SEMESTER_SCOPED_QUERY_PREFIXES = new Set([
   'attendance-all-class-for-scores',
   'scores',
   'scores-matrix-data',
+  'assignments',
   'grades',
   'affective',
   'affective-students',

@@ -11,13 +11,37 @@ function getJwtSecret(): string {
 
 interface JwtPayload {
   id: number;
-  email: string;
   role: string;
   authMethod?: 'credentials' | 'google';
 }
 
+/**
+ * Masks an email address for client/network responses (e.g., "rewkisuphakit44@gmail.com" -> "re***4@gmail.com")
+ * so full personal emails are not exposed in DevTools Network/RSC payloads.
+ */
+export function maskEmail(email: string): string {
+  const trimmed = String(email || '').trim();
+  const atIdx = trimmed.indexOf('@');
+  if (atIdx <= 0) return '***';
+
+  const local = trimmed.slice(0, atIdx);
+  const domain = trimmed.slice(atIdx + 1);
+  if (!domain) return '***';
+
+  let maskedLocal: string;
+  if (local.length <= 2) {
+    maskedLocal = `${local[0]}***`;
+  } else if (local.length <= 4) {
+    maskedLocal = `${local[0]}***${local[local.length - 1]}`;
+  } else {
+    maskedLocal = `${local.slice(0, 2)}***${local[local.length - 1]}`;
+  }
+
+  return `${maskedLocal}@${domain}`;
+}
+
 export function generateToken(
-  user: { id: number; email: string; role: string },
+  user: { id: number; email?: string; role: string },
   rememberMe?: boolean,
   authMethod?: 'credentials' | 'google'
 ): string {
@@ -31,7 +55,7 @@ export function generateToken(
   }
 
   return jwt.sign(
-    { id: user.id, email: user.email, role: user.role, authMethod: authMethod || 'credentials' },
+    { id: user.id, role: user.role, authMethod: authMethod || 'credentials' },
     getJwtSecret(),
     { expiresIn: expiresIn as jwt.SignOptions['expiresIn'] }
   );
@@ -46,8 +70,8 @@ export function verifyToken(token: string): JwtPayload {
     typeof decoded.id !== 'number' ||
     !Number.isInteger(decoded.id) ||
     decoded.id <= 0 ||
-    typeof decoded.email !== 'string' ||
-    !decoded.email
+    typeof decoded.role !== 'string' ||
+    !decoded.role
   ) {
     throw new AuthError('Invalid authentication token');
   }

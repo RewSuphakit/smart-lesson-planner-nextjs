@@ -48,9 +48,18 @@ function isValidJwt(token: string): boolean {
       return false;
     }
 
-    // 3. Verify expiration
+    // 3. Verify payload claims & expiration (reject portal_session tokens)
     const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf-8'));
-    if (!payload || typeof payload !== 'object') return false;
+    if (
+      !payload ||
+      typeof payload !== 'object' ||
+      payload.type === 'portal_session' ||
+      typeof payload.id !== 'number' ||
+      !Number.isInteger(payload.id) ||
+      payload.id <= 0
+    ) {
+      return false;
+    }
     if (payload.exp && Date.now() >= payload.exp * 1000) return false;
 
     // 4. Cryptographically verify signature

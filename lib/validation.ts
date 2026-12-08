@@ -190,10 +190,16 @@ export const BulkRecordAttendanceSchema = z.object({
   records: z.array(RecordAttendanceSchema).min(1, 'At least one attendance record is required'),
 });
 
-// ==================== Score Schemas ====================
+// ==================== Score & Assignment Tracker Schemas ====================
+export const SubmissionStatusEnum = z.enum(['missing', 'submitted', 'late', 'excused']);
+
 export const ScoreStructureItemSchema = z.object({
   lesson_number: z.coerce.number().int().min(1, 'Lesson number must be at least 1'),
   lesson_name: z.string().optional().default(''),
+  assignment_title: z.string().max(255).nullable().optional(),
+  assignment_desc: z.string().max(5000).nullable().optional(),
+  due_date: z.string().nullable().optional(),
+  is_published: z.boolean().optional(),
   max_assignment_score: z.union([z.number(), z.string(), z.null()]).optional(),
   max_post_test_score: z.union([z.number(), z.string(), z.null()]).optional(),
   hours: z.union([z.number(), z.string()]).optional().default(0),
@@ -209,6 +215,8 @@ export const LessonScoreItemSchema = z.object({
   student_id: z.coerce.number().int().positive('Student ID must be a positive integer'),
   assignment_score: z.union([z.number(), z.string(), z.null()]).optional(),
   post_test_score: z.union([z.number(), z.string(), z.null()]).optional(),
+  submission_status: SubmissionStatusEnum.optional(),
+  submission_note: z.string().max(500).nullable().optional(),
 });
 
 export const SaveLessonScoresSchema = z.object({
@@ -222,11 +230,41 @@ export const BulkScoreItemSchema = z.object({
   lesson_number: z.coerce.number().int().min(1, 'Lesson number must be at least 1'),
   assignment_score: z.union([z.number(), z.string(), z.null()]).optional(),
   post_test_score: z.union([z.number(), z.string(), z.null()]).optional(),
+  submission_status: SubmissionStatusEnum.optional(),
+  submission_note: z.string().max(500).nullable().optional(),
 });
 
 export const SaveBulkScoresSchema = z.object({
   classroom_id: z.coerce.number().int().positive().optional(),
   scores: z.array(BulkScoreItemSchema).min(1, 'At least one score entry is required'),
+});
+
+export const SaveAssignmentMetaSchema = z.object({
+  classroom_id: z.coerce.number().int().positive('Classroom ID must be a positive integer'),
+  lesson_number: z.coerce.number().int().min(1).max(30),
+  lesson_name: z.string().max(255).optional(),
+  assignment_title: z.string().max(255).nullable().optional(),
+  assignment_desc: z.string().max(5000).nullable().optional(),
+  due_date: z
+    .string()
+    .nullable()
+    .optional()
+    .refine((val) => !val || !isNaN(Date.parse(val)), 'Invalid due_date format'),
+  is_published: z.boolean().optional(),
+  max_assignment_score: z.union([z.number(), z.string(), z.null()]).optional(),
+});
+
+export const AssignmentSubmissionItemSchema = z.object({
+  student_id: z.coerce.number().int().positive('Student ID must be a positive integer'),
+  lesson_number: z.coerce.number().int().min(1).max(30),
+  submission_status: SubmissionStatusEnum,
+  assignment_score: z.union([z.number(), z.string(), z.null()]).optional(),
+  submission_note: z.string().max(500).nullable().optional(),
+});
+
+export const SaveAssignmentSubmissionsSchema = z.object({
+  classroom_id: z.coerce.number().int().positive('Classroom ID must be a positive integer'),
+  submissions: z.array(AssignmentSubmissionItemSchema).min(1, 'At least one submission item is required'),
 });
 
 // ==================== Validation Helper ====================

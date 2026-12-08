@@ -63,6 +63,7 @@ export const POST = withAuth<{ id: string }>(async (request, user, { params }) =
   invalidateCache(userCacheKey(userId, 'dashboard'));
   invalidateCache(userCacheKey(userId, 'schedules'));
   invalidateCache(userCacheKey(userId, 'scores'));
+  invalidateCache(userCacheKey(userId, 'assignments'));
   invalidateCache(userCacheKey(userId, 'grades'));
   invalidateCache(userCacheKey(userId, 'attendance'));
 

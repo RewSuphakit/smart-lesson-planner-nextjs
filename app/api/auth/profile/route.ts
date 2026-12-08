@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma, { withDbRetry } from '@/lib/prisma';
-import { requireAuth, getAuthUser, clearAuthCookie, AuthError, handleAuthError } from '@/lib/auth';
+import { requireAuth, getAuthUser, clearAuthCookie, AuthError, handleAuthError, maskEmail } from '@/lib/auth';
 import { persistAvatarDataUri, removeAvatarFileIfLocal } from '@/lib/avatarStorage';
 import { getOrSetCache, invalidateCache, userCacheKey } from '@/lib/cache';
 
@@ -39,6 +39,7 @@ export async function GET(request: NextRequest) {
         const { password, googleId, ...safeUser } = user;
         return {
           ...safeUser,
+          email: safeUser.emailVerified ? maskEmail(safeUser.email) : safeUser.email,
           createdAt: safeUser.createdAt.toISOString(),
           hasPassword: !!password,
           isGoogleUser: !!googleId,
@@ -123,7 +124,13 @@ export async function PUT(request: NextRequest) {
 
     invalidateCache(userCacheKey(authUser.id, 'profile'));
 
-    return NextResponse.json({ message: 'Profile updated', user: updatedUser });
+    return NextResponse.json({
+      message: 'Profile updated',
+      user: {
+        ...updatedUser,
+        email: updatedUser.emailVerified ? maskEmail(updatedUser.email) : updatedUser.email,
+      },
+    });
   } catch (error) {
     if (error instanceof AuthError) return handleAuthError();
     console.error('Update profile error:', error);

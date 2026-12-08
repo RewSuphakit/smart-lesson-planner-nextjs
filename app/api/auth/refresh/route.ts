@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, setAuthCookie, generateToken, AuthError, handleAuthError } from '@/lib/auth';
+import { requireAuth, setAuthCookie, generateToken, AuthError, handleAuthError, maskEmail } from '@/lib/auth';
 import prisma, { withDbRetry } from '@/lib/prisma';
 
 /**
@@ -27,7 +27,7 @@ export async function POST(request: NextRequest) {
     const response = NextResponse.json({
       data: {
         id: user.id,
-        email: user.email,
+        email: maskEmail(user.email),
         role: user.role,
       },
       message: 'Token refreshed successfully',

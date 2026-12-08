@@ -10,7 +10,7 @@ import {
   LogOut, Menu, GraduationCap,
   Presentation, CheckCircle, Award, CheckSquare,
   Smile, UserCog, Mail, Layers, ChevronsLeft,
-  Sun, Moon,
+  Sun, Moon, ClipboardCheck,
   type LucideIcon
 } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
@@ -50,6 +50,7 @@ const navSections: NavSection[] = [
     items: [
       { path: '/attendance', icon: CheckCircle, label: 'เช็คชื่อ' },
       { path: '/affective', icon: Smile, label: 'คะแนนจิตพิสัย' },
+      { path: '/assignments', icon: ClipboardCheck, label: 'ติดตามส่งงาน' },
       { path: '/scores', icon: CheckSquare, label: 'คะแนนรายสัปดาห์' },
       { path: '/grades', icon: Award, label: 'ตัดเกรด' },
     ],

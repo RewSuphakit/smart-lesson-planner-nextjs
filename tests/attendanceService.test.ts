@@ -271,7 +271,7 @@ describe('attendanceService', () => {
 
     it('returns 403 if any student is unauthorized', async () => {
       mockPrisma.classroom.findMany.mockResolvedValueOnce([{ id: 1 }]);
-      mockPrisma.student.findMany.mockResolvedValueOnce([{ id: 10 }]); // student 11 missing
+      mockPrisma.student.findMany.mockResolvedValueOnce([{ id: 10, classroomId: 1 }]); // student 11 missing
       const res = await processBulkAttendance(1, [
         { student_id: 10, classroom_id: 1, date: '2026-03-01', status: 'present' },
         { student_id: 11, classroom_id: 1, date: '2026-03-01', status: 'present' },
@@ -285,7 +285,11 @@ describe('attendanceService', () => {
 
     it('creates new records and updates changed records, skipping unchanged', async () => {
       mockPrisma.classroom.findMany.mockResolvedValueOnce([{ id: 1 }]);
-      mockPrisma.student.findMany.mockResolvedValueOnce([{ id: 10 }, { id: 11 }, { id: 12 }]);
+      mockPrisma.student.findMany.mockResolvedValueOnce([
+        { id: 10, classroomId: 1 },
+        { id: 11, classroomId: 1 },
+        { id: 12, classroomId: 1 },
+      ]);
 
       // Existing records in DB:
       // student 10: status already 'present' (unchanged)

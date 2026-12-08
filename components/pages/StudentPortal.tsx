@@ -98,10 +98,17 @@ interface GradesSummary {
 interface WeeklyLesson {
   lesson_number: number;
   lesson_name: string;
+  assignment_title?: string | null;
+  assignment_desc?: string | null;
+  due_date?: string | null;
   max_assignment: number;
   max_post_test: number;
   assignment_score: number | null;
   post_test_score: number | null;
+  submission_status?: 'missing' | 'submitted' | 'late' | 'excused';
+  submitted_at?: string | null;
+  submission_note?: string | null;
+  is_graded?: boolean;
   is_submitted: boolean;
   is_missing: boolean;
 }
@@ -1015,59 +1022,104 @@ export default function StudentPortal() {
                     {/* Weekly lessons list */}
                     <div className="divide-y divide-slate-100">
                       {filteredLessons && filteredLessons.length > 0 ? (
-                        filteredLessons.map((lesson) => (
-                          <div
-                            key={lesson.lesson_number}
-                            className="py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/60 px-2 rounded-xl transition-colors"
-                          >
-                            <div className="flex items-center gap-3">
-                              <div
-                                className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 ${lesson.is_missing
-                                  ? 'bg-rose-100 text-rose-700'
-                                  : lesson.is_submitted
-                                    ? 'bg-emerald-100 text-emerald-700'
-                                    : 'bg-slate-100 text-slate-600'
+                        filteredLessons.map((lesson) => {
+                          const subStatus = lesson.submission_status || (lesson.is_submitted ? 'submitted' : 'missing');
+                          const isLate = subStatus === 'late';
+                          const isExcused = subStatus === 'excused';
+                          const isAwaitingGrade = (subStatus === 'submitted' || isLate) && !lesson.is_graded;
+
+                          return (
+                            <div
+                              key={lesson.lesson_number}
+                              className="py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/60 px-2 rounded-xl transition-colors"
+                            >
+                              <div className="flex items-start gap-3">
+                                <div
+                                  className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 ${
+                                    isExcused
+                                      ? 'bg-slate-100 text-slate-600'
+                                      : lesson.is_missing
+                                        ? 'bg-rose-100 text-rose-700'
+                                        : isLate
+                                          ? 'bg-amber-100 text-amber-700'
+                                          : lesson.is_submitted
+                                            ? 'bg-emerald-100 text-emerald-700'
+                                            : 'bg-slate-100 text-slate-600'
                                   }`}
-                              >
-                                {lesson.lesson_number}
-                              </div>
-                              <div>
-                                <h4 className="text-sm font-semibold text-slate-800">
-                                  {lesson.lesson_name}
-                                </h4>
-                                <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
-                                  <span>
-                                    งานมอบหมาย: {lesson.assignment_score ?? 0} /{' '}
-                                    {lesson.max_assignment}
-                                  </span>
-                                  <span>•</span>
-                                  <span>
-                                    แบบทดสอบ: {lesson.post_test_score ?? 0} /{' '}
-                                    {lesson.max_post_test}
-                                  </span>
+                                >
+                                  {lesson.lesson_number}
+                                </div>
+                                <div>
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <h4 className="text-sm font-semibold text-slate-800">
+                                      {lesson.assignment_title || lesson.lesson_name}
+                                    </h4>
+                                    {lesson.due_date && (
+                                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
+                                        กำหนดส่ง {lesson.due_date}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {lesson.assignment_title && lesson.lesson_name && lesson.assignment_title !== lesson.lesson_name && (
+                                    <p className="text-[11px] text-slate-400 mt-0.5">{lesson.lesson_name}</p>
+                                  )}
+                                  {lesson.assignment_desc && (
+                                    <p className="text-xs text-slate-500 mt-0.5">{lesson.assignment_desc}</p>
+                                  )}
+                                  <div className="flex items-center gap-2 text-xs text-slate-500 mt-1 flex-wrap">
+                                    <span>
+                                      งานมอบหมาย: {lesson.assignment_score ?? 0} /{' '}
+                                      {lesson.max_assignment}
+                                    </span>
+                                    <span>•</span>
+                                    <span>
+                                      แบบทดสอบ: {lesson.post_test_score ?? 0} /{' '}
+                                      {lesson.max_post_test}
+                                    </span>
+                                  </div>
+                                  {lesson.submission_note && (
+                                    <p className="text-[11px] text-indigo-600 mt-1">
+                                      หมายเหตุจากครู: {lesson.submission_note}
+                                    </p>
+                                  )}
                                 </div>
                               </div>
-                            </div>
 
-                            <div className="shrink-0 text-right">
-                              {lesson.is_missing ? (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
-                                  <XCircle className="w-3.5 h-3.5 text-rose-500" />
-                                  <span>ค้างส่ง</span>
-                                </span>
-                              ) : lesson.is_submitted ? (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold">
-                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                                  <span>ส่งแล้ว</span>
-                                </span>
-                              ) : (
-                                <span className="text-xs text-slate-400 font-medium">
-                                  ไม่มีงาน
-                                </span>
-                              )}
+                              <div className="shrink-0 text-right">
+                                {isExcused ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200 text-slate-600 text-xs font-semibold">
+                                    <span>ยกเว้น</span>
+                                  </span>
+                                ) : lesson.is_missing ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                                    <XCircle className="w-3.5 h-3.5 text-rose-500" />
+                                    <span>ค้างส่ง</span>
+                                  </span>
+                                ) : isLate ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-700 text-xs font-semibold">
+                                    <Clock className="w-3.5 h-3.5 text-amber-500" />
+                                    <span>{isAwaitingGrade ? 'ส่งช้า (รอตรวจ)' : 'ส่งช้า'}</span>
+                                  </span>
+                                ) : lesson.is_submitted ? (
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-semibold ${
+                                      isAwaitingGrade
+                                        ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
+                                        : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                    }`}
+                                  >
+                                    <Check className={`w-3.5 h-3.5 ${isAwaitingGrade ? 'text-indigo-600' : 'text-emerald-600'}`} />
+                                    <span>{isAwaitingGrade ? 'ส่งแล้ว (รอตรวจ)' : 'ส่งแล้ว'}</span>
+                                  </span>
+                                ) : (
+                                  <span className="text-xs text-slate-400 font-medium">
+                                    ไม่มีงาน
+                                  </span>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                        ))
+                          );
+                        })
                       ) : (
                         <div className="text-center py-10 text-slate-400 text-xs">
                           {assignmentFilter === 'missing' ? (

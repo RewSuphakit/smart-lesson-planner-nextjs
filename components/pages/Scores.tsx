@@ -401,7 +401,9 @@ export default function Scores({
 
   // Sync single week scores when lesson, classroom, or viewMode changes (avoids double re-render on every keystroke)
   const matrixScoresRef = useRef<FullMatrixScoresMap>(matrixScores);
-  matrixScoresRef.current = matrixScores;
+  useEffect(() => {
+    matrixScoresRef.current = matrixScores;
+  }, [matrixScores]);
 
   useEffect(() => {
     if (!selectedClass || !selectedLesson) return;

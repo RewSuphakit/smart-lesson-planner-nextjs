@@ -221,6 +221,9 @@ export const POST = withAuth<{ id: string }>(async (request, user, { params }) =
     }
 
     return results;
+  }, {
+    maxWait: 10000,
+    timeout: 30000,
   });
 
   invalidateCache(userCacheKey(user.id, 'semester'));
@@ -229,6 +232,7 @@ export const POST = withAuth<{ id: string }>(async (request, user, { params }) =
   invalidateCache(userCacheKey(user.id, 'students'));
   invalidateCache(userCacheKey(user.id, 'timetable'));
   invalidateCache(userCacheKey(user.id, 'dashboard'));
+  invalidateCache(userCacheKey(user.id, 'schedules'));
 
   return NextResponse.json({
     data: {
