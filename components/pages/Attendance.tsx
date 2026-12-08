@@ -236,11 +236,22 @@ export default function Attendance({
     }
   }, [selectedClass, allTimetableEntries]);
 
-  // ─── Query: ดึงข้อมูลการเช็คชื่อวันนี้ + นักเรียน + สถิติ ───
+  // ─── Query: ดึงสถิติการเข้าเรียนรวมของห้องเรียน (แยกจาก date เพื่อไม่ให้รีเฟรชทุกครั้งที่เปลี่ยนวัน) ───
+  const { data: attendanceStatsData } = useQuery<StudentStats[]>({
+    queryKey: ['attendance-stats', selectedClass],
+    queryFn: async () => {
+      const statsRes = await api.get(`/attendance?classroom_id=${selectedClass}`);
+      return statsRes.data.data || [];
+    },
+    enabled: !!selectedClass,
+    staleTime: 60 * 1000,
+  });
+
+  // ─── Query: ดึงข้อมูลการเช็คชื่อวันนี้ + นักเรียน ───
   const { data: attendanceData, isLoading: loadingAttendance } = useQuery({
     queryKey: ['attendance-data', selectedClass, date],
     queryFn: async () => {
-      const [classStudents, attRes, statsRes] = await Promise.all([
+      const [classStudents, attRes] = await Promise.all([
         queryClient.fetchQuery({
           queryKey: ['students', 'classroom-roster', selectedClass],
           queryFn: async () => {
@@ -250,18 +261,23 @@ export default function Attendance({
           staleTime: 5 * 60 * 1000,
         }),
         api.get(`/attendance?classroom_id=${selectedClass}&date=${date}`),
-        api.get(`/attendance?classroom_id=${selectedClass}`)
       ]);
 
       const existing = attRes.data.data || [];
+      const existingByStudentId = new Map<
+        string,
+        { student_id: string | number; status: string; updated_at?: string; created_at?: string }
+      >(
+        existing.map((e: { student_id: string | number; status: string; updated_at?: string; created_at?: string }) => [
+          String(e.student_id),
+          e,
+        ])
+      );
 
       const newAtt: Record<string, string> = {};
       const newCheckedAt: Record<string, string> = {};
       classStudents.forEach((s: Student) => {
-        const found = existing.find(
-          (e: { student_id: string | number; status: string; updated_at?: string; created_at?: string }) =>
-            String(e.student_id) === String(s.id)
-        );
+        const found = existingByStudentId.get(String(s.id));
         newAtt[s.id] = found ? found.status : '';
         if (found && (found.updated_at || found.created_at)) {
           newCheckedAt[s.id] = found.updated_at || found.created_at || '';
@@ -273,7 +289,6 @@ export default function Attendance({
         attendance: newAtt,
         baselineAttendance: { ...newAtt },
         checkedAtMap: newCheckedAt,
-        stats: statsRes.data.data || []
       };
     },
     enabled: !!selectedClass,
@@ -286,11 +301,17 @@ export default function Attendance({
   const attendanceRef = useRef<Record<string, string>>({});
   attendanceRef.current = attendance;
 
+  // Sync classroom stats query into local state
+  useEffect(() => {
+    if (attendanceStatsData) {
+      setStats(attendanceStatsData);
+    }
+  }, [attendanceStatsData]);
+
   // Sync daily query data to local editing states
   useEffect(() => {
     if (attendanceData) {
       setStudents(attendanceData.students);
-      setStats(attendanceData.stats);
       setBaselineAttendance(attendanceData.baselineAttendance || attendanceData.attendance);
 
       const currentKey = `${selectedClass}_${date}`;
@@ -606,6 +627,7 @@ export default function Attendance({
           q.queryKey[2] !== date,
       });
       queryClient.invalidateQueries({ queryKey: ['attendance-matrix', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-stats', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['grades'] });
 
       setAutoSaveStatus('saved');
@@ -686,7 +708,9 @@ export default function Attendance({
       dirtyManualIdsRef.current.clear();
       toast.success('บันทึกการเช็คชื่อเรียบร้อยแล้ว');
       queryClient.invalidateQueries({ queryKey: ['attendance-data', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-stats', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['attendance-matrix', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-stats', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['grades'] });
     },
     onError: (_err, variables) => {
@@ -796,6 +820,7 @@ export default function Attendance({
         toast.success('อัปเดตข้อมูลการเข้าเรียนเรียบร้อย');
         queryClient.invalidateQueries({ queryKey: ['attendance-matrix', selectedClass, matrixStartDate, matrixEndDate] });
         queryClient.invalidateQueries({ queryKey: ['attendance-data', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-stats', selectedClass] });
         queryClient.invalidateQueries({ queryKey: ['grades'] });
       }
     },
@@ -818,6 +843,7 @@ export default function Attendance({
       toast.success('ลบข้อมูลการเข้าเรียนเรียบร้อย');
       queryClient.invalidateQueries({ queryKey: ['attendance-matrix', selectedClass, matrixStartDate, matrixEndDate] });
       queryClient.invalidateQueries({ queryKey: ['attendance-data', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-stats', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['grades'] });
     },
     onError: () => {
@@ -943,7 +969,9 @@ export default function Attendance({
       toast.success('ลบประวัติเรียบร้อยแล้ว');
       queryClient.invalidateQueries({ queryKey: ['attendance-history', selectedClass, historyStudent?.id] });
       queryClient.invalidateQueries({ queryKey: ['attendance-data', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-stats', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['attendance-matrix', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-stats', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['grades'] });
     },
     onError: () => {
@@ -997,6 +1025,7 @@ export default function Attendance({
         toast.success('ลบข้อมูลการเช็คชื่อของวันที่เลือกเรียบร้อยแล้ว');
       }
       queryClient.invalidateQueries({ queryKey: ['attendance-data', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-stats', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['attendance-matrix', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['attendance-history', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['grades'] });
@@ -1061,7 +1090,9 @@ export default function Attendance({
     onSuccess: () => {
       setAutoSaveStatus('saved');
       queryClient.invalidateQueries({ queryKey: ['attendance-data', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-stats', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['attendance-matrix', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-stats', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['grades'] });
     },
     onError: (_err, variables) => {
@@ -1354,6 +1385,7 @@ export default function Attendance({
       <OfflineBanner
         onSyncComplete={() => {
           queryClient.invalidateQueries({ queryKey: ['attendance-data', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-stats', selectedClass] });
           queryClient.invalidateQueries({ queryKey: ['attendance-matrix', selectedClass] });
         }}
       />
@@ -2173,6 +2205,7 @@ export default function Attendance({
           onSuccess={() => {
             dirtyManualIdsRef.current.clear();
             queryClient.invalidateQueries({ queryKey: ['attendance-data', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-stats', selectedClass] });
             queryClient.invalidateQueries({ queryKey: ['attendance-matrix', selectedClass] });
             queryClient.invalidateQueries({ queryKey: ['attendance-history', selectedClass] });
             queryClient.invalidateQueries({ queryKey: ['grades'] });

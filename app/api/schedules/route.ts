@@ -4,7 +4,7 @@ import prisma from '@/lib/prisma';
 import { withAuth } from '@/lib/apiHandler';
 import { parseTimeToUtc } from '@/lib/constants';
 import { getWeekNumberForDate, getSemesterEndDate, resolveTargetWeeks, getActiveSemesterId } from '@/lib/semester';
-import { invalidateCache, userCacheKey } from '@/lib/cache';
+import { getOrSetCache, invalidateCache, userCacheKey } from '@/lib/cache';
 
 function isFlagpoleOrHomeroom(ws: { startPeriod?: number; entryType?: string; subjectName?: string | null; subjectCode?: string | null }) {
   if (ws.startPeriod === 0) return true;
@@ -47,167 +47,215 @@ export const GET = withAuth(async (request, user) => {
 
   // Scope weekly slots to the active semester (same rule as dashboard); cached lookup
   const activeSemesterId = await getActiveSemesterId(user.id);
+  const cacheKey = userCacheKey(user.id, 'schedules', `${activeSemesterId ?? 'none'}:${startDate}:${endDate}`);
 
-  // Parallel fetch: classrooms, weekly schedules, and concrete schedules in single round-trip
-  const [classrooms, weeklySchedules, concreteSchedules] = await Promise.all([
-    prisma.classroom.findMany({
-      where: { userId: user.id },
-      select: {
-        id: true,
-        name: true,
-        semesterStartDate: true,
-        totalWeeks: true,
-        curriculumType: true,
-      },
-    }),
-    prisma.weeklySchedule.findMany({
-      where: { userId: user.id, ...(activeSemesterId ? { semesterId: activeSemesterId } : {}) },
-    }),
-    prisma.schedule.findMany({
-      where: {
-        userId: user.id,
-        scheduledDate: { gte: startUtc, lte: endUtc },
-      },
-      orderBy: [{ scheduledDate: 'asc' }, { startTime: 'asc' }],
-    }),
-  ]);
+  const payload = await getOrSetCache(cacheKey, 45, async () => {
+    // Parallel fetch: classrooms, weekly schedules, and concrete schedules in single round-trip
+    const [classrooms, weeklySchedules, concreteSchedules] = await Promise.all([
+      prisma.classroom.findMany({
+        where: { userId: user.id },
+        select: {
+          id: true,
+          name: true,
+          semesterStartDate: true,
+          totalWeeks: true,
+          curriculumType: true,
+        },
+      }),
+      prisma.weeklySchedule.findMany({
+        where: { userId: user.id, ...(activeSemesterId ? { semesterId: activeSemesterId } : {}) },
+      }),
+      prisma.schedule.findMany({
+        where: {
+          userId: user.id,
+          scheduledDate: { gte: startUtc, lte: endUtc },
+        },
+        orderBy: [{ scheduledDate: 'asc' }, { startTime: 'asc' }],
+      }),
+    ]);
 
-  let minSemesterStart: Date | null = null;
-  let maxSemesterEnd: Date | null = null;
-  let maxTotalWeeks = 18;
+    let minSemesterStart: Date | null = null;
+    let maxSemesterEnd: Date | null = null;
+    let maxTotalWeeks = 18;
 
-  for (const c of classrooms) {
-    if (c.semesterStartDate) {
-      const sDate = new Date(c.semesterStartDate);
+    const classroomById = new Map<number, (typeof classrooms)[0]>();
+    const roomBoundsById = new Map<number, { start: Date | null; end: Date | null; weeks: number }>();
+
+    for (const c of classrooms) {
+      classroomById.set(c.id, c);
+      if (c.semesterStartDate) {
+        const sDate = new Date(c.semesterStartDate);
+        const cWeeks = resolveTargetWeeks(c);
+        const eDate = getSemesterEndDate(sDate, cWeeks);
+        if (!minSemesterStart || sDate < minSemesterStart) minSemesterStart = sDate;
+        if (!maxSemesterEnd || eDate > maxSemesterEnd) maxSemesterEnd = eDate;
+        if (cWeeks > maxTotalWeeks) maxTotalWeeks = cWeeks;
+      }
+    }
+
+    for (const c of classrooms) {
+      const sDate = c.semesterStartDate ? new Date(c.semesterStartDate) : minSemesterStart;
       const cWeeks = resolveTargetWeeks(c);
-      const eDate = getSemesterEndDate(sDate, cWeeks);
-      if (!minSemesterStart || sDate < minSemesterStart) minSemesterStart = sDate;
-      if (!maxSemesterEnd || eDate > maxSemesterEnd) maxSemesterEnd = eDate;
-      if (cWeeks > maxTotalWeeks) maxTotalWeeks = cWeeks;
+      const eDate = sDate ? getSemesterEndDate(sDate, cWeeks) : maxSemesterEnd;
+      roomBoundsById.set(c.id, { start: sDate, end: eDate, weeks: cWeeks });
     }
-  }
 
-  // Sort classrooms by name length descending so longer/more specific names match first (prevents "ปวช.1" matching before "ปวช.1/2")
-  const sortedClassrooms = [...classrooms].sort((a, b) => b.name.length - a.name.length);
+    // Sort classrooms by name length descending so longer/more specific names match first (prevents "ปวช.1" matching before "ปวช.1/2")
+    const sortedClassrooms = [...classrooms].sort((a, b) => b.name.length - a.name.length);
 
-  const mappedConcrete = concreteSchedules.map(s => {
-    const matchedRoom = sortedClassrooms.find(c => s.notes?.includes(c.name) || s.title?.includes(c.name));
-    const roomStart = matchedRoom?.semesterStartDate ? new Date(matchedRoom.semesterStartDate) : minSemesterStart;
-    const roomWeeks = matchedRoom ? resolveTargetWeeks(matchedRoom) : maxTotalWeeks;
-
-    let weekNumber: number | null = null;
-    if (roomStart) {
-      weekNumber = getWeekNumberForDate(s.scheduledDate, roomStart, roomWeeks);
-    }
-    const isFinalWeek = weekNumber !== null && weekNumber === roomWeeks;
-
-    return {
-      id: s.id,
-      lesson_title: s.title,
-      subject: s.subject,
-      scheduled_date: s.scheduledDate.toISOString(),
-      start_time: s.startTime.toISOString().split('T')[1],
-      end_time: s.endTime.toISOString().split('T')[1],
-      notes: s.notes,
-      status: s.status,
-      week_number: weekNumber,
-      is_final_week: isFinalWeek,
-      total_weeks: roomWeeks,
-      classroom_name: matchedRoom?.name || null,
-    };
-  });
-
-  interface VirtualSchedule {
-    id: string;
-    lesson_title: string;
-    subject: string;
-    scheduled_date: string;
-    start_time: string;
-    end_time: string;
-    notes: string;
-    status: string;
-    week_number?: number | null;
-    is_final_week?: boolean;
-    total_weeks?: number;
-    classroom_name?: string | null;
-  }
-  const resultSchedules: VirtualSchedule[] = [];
-  const current = new Date(startUtc);
-
-  while (current <= endUtc) {
-    const dateStr = current.toISOString().split('T')[0];
-    const currentDateObj = new Date(dateStr);
-    const jsDay = current.getUTCDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
-    const dbDay = jsDay === 0 ? 6 : jsDay - 1; // 0 = Mon, ..., 6 = Sun
-
-    const dayWeeklySlots = weeklySchedules.filter(ws => ws.dayOfWeek === dbDay);
-    const dayConcrete = mappedConcrete.filter(c => c.scheduled_date.startsWith(dateStr));
-
-    for (const slot of dayWeeklySlots) {
-      if (isFlagpoleOrHomeroom(slot)) continue;
-
-      const matchedRoom = classrooms.find(c => c.id === slot.classroomId);
+    // Pre-index concrete schedules by dateStr with pre-computed startMs/endMs
+    const concreteRangesByDate = new Map<string, Array<{ startMs: number; endMs: number }>>();
+    const mappedConcrete = concreteSchedules.map(s => {
+      const matchedRoom = sortedClassrooms.find(c => s.notes?.includes(c.name) || s.title?.includes(c.name));
       const roomStart = matchedRoom?.semesterStartDate ? new Date(matchedRoom.semesterStartDate) : minSemesterStart;
       const roomWeeks = matchedRoom ? resolveTargetWeeks(matchedRoom) : maxTotalWeeks;
-      const roomEnd = roomStart ? getSemesterEndDate(roomStart, roomWeeks) : maxSemesterEnd;
-
-      // Skip virtual slots if the date is outside the classroom's semester bounds
-      // (Ensures schedules do not overflow past the final week of the semester)
-      if (roomStart && currentDateObj < roomStart) continue;
-      if (roomEnd && currentDateObj > roomEnd) continue;
 
       let weekNumber: number | null = null;
       if (roomStart) {
-        weekNumber = getWeekNumberForDate(currentDateObj, roomStart, roomWeeks);
+        weekNumber = getWeekNumberForDate(s.scheduledDate, roomStart, roomWeeks);
       }
       const isFinalWeek = weekNumber !== null && weekNumber === roomWeeks;
 
-      const slotStartStr = slot.startTime ? slot.startTime.toISOString().split('T')[1] : '08:30:00.000Z';
-      const slotEndStr = slot.endTime ? slot.endTime.toISOString().split('T')[1] : '10:30:00.000Z';
-
-      const slotStartMs = slot.startTime ? slot.startTime.getTime() : new Date(`1970-01-01T08:30:00.000Z`).getTime();
-      const slotEndMs = slot.endTime ? slot.endTime.getTime() : new Date(`1970-01-01T10:30:00.000Z`).getTime();
-
-      // Check for time overlap in the same day
-      const overlapping = dayConcrete.find(c => {
-        const cStartMs = new Date(`1970-01-01T${c.start_time}`).getTime();
-        const cEndMs = new Date(`1970-01-01T${c.end_time}`).getTime();
-        return (cStartMs < slotEndMs) && (cEndMs > slotStartMs);
-      });
-
-      if (!overlapping) {
-        resultSchedules.push({
-          id: `virtual_${slot.id}_${dateStr}`,
-          lesson_title: slot.subjectName || slot.subjectCode || 'วิชาทั่วไป',
-          subject: slot.subjectName || slot.subjectCode || 'วิชาทั่วไป',
-          scheduled_date: `${dateStr}T12:00:00.000Z`, // Middle of the day for calendar parsing
-          start_time: slotStartStr,
-          end_time: slotEndStr,
-          notes: `ตารางเรียนประจำสัปดาห์ (ห้อง: ${slot.room || matchedRoom?.name || '-'})`,
-          status: 'scheduled',
-          week_number: weekNumber,
-          is_final_week: isFinalWeek,
-          total_weeks: roomWeeks,
-          classroom_name: matchedRoom?.name || null,
-        });
+      const dateStr = s.scheduledDate.toISOString().split('T')[0];
+      let dateRanges = concreteRangesByDate.get(dateStr);
+      if (!dateRanges) {
+        dateRanges = [];
+        concreteRangesByDate.set(dateStr, dateRanges);
       }
+      dateRanges.push({ startMs: s.startTime.getTime(), endMs: s.endTime.getTime() });
+
+      return {
+        id: s.id,
+        lesson_title: s.title,
+        subject: s.subject,
+        scheduled_date: s.scheduledDate.toISOString(),
+        start_time: s.startTime.toISOString().split('T')[1],
+        end_time: s.endTime.toISOString().split('T')[1],
+        notes: s.notes,
+        status: s.status,
+        week_number: weekNumber,
+        is_final_week: isFinalWeek,
+        total_weeks: roomWeeks,
+        classroom_name: matchedRoom?.name || null,
+      };
+    });
+
+    // Pre-group non-homeroom weekly schedules by dayOfWeek (0..6) and pre-compute ms/strings once
+    const DEFAULT_SLOT_START_STR = '08:30:00.000Z';
+    const DEFAULT_SLOT_END_STR = '10:30:00.000Z';
+    const DEFAULT_SLOT_START_MS = new Date(`1970-01-01T${DEFAULT_SLOT_START_STR}`).getTime();
+    const DEFAULT_SLOT_END_MS = new Date(`1970-01-01T${DEFAULT_SLOT_END_STR}`).getTime();
+
+    interface IndexedSlot {
+      slot: (typeof weeklySchedules)[0];
+      startStr: string;
+      endStr: string;
+      startMs: number;
+      endMs: number;
+      matchedRoom: (typeof classrooms)[0] | undefined;
+      roomStart: Date | null;
+      roomEnd: Date | null;
+      roomWeeks: number;
     }
 
-    current.setUTCDate(current.getUTCDate() + 1);
-  }
-
-  // Combined virtual and concrete schedules, sorted by date & time
-  const data = [...resultSchedules, ...mappedConcrete];
-  data.sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date));
-
-  return NextResponse.json({
-    data,
-    meta: {
-      min_semester_start: minSemesterStart ? minSemesterStart.toISOString().split('T')[0] : null,
-      max_semester_end: maxSemesterEnd ? maxSemesterEnd.toISOString().split('T')[0] : null,
-      max_total_weeks: maxTotalWeeks,
+    const slotsByDay = new Map<number, IndexedSlot[]>();
+    for (const slot of weeklySchedules) {
+      if (isFlagpoleOrHomeroom(slot)) continue;
+      const matchedRoom = slot.classroomId ? classroomById.get(slot.classroomId) : undefined;
+      const bounds = slot.classroomId ? roomBoundsById.get(slot.classroomId) : undefined;
+      const indexed: IndexedSlot = {
+        slot,
+        startStr: slot.startTime ? slot.startTime.toISOString().split('T')[1] : DEFAULT_SLOT_START_STR,
+        endStr: slot.endTime ? slot.endTime.toISOString().split('T')[1] : DEFAULT_SLOT_END_STR,
+        startMs: slot.startTime ? slot.startTime.getTime() : DEFAULT_SLOT_START_MS,
+        endMs: slot.endTime ? slot.endTime.getTime() : DEFAULT_SLOT_END_MS,
+        matchedRoom,
+        roomStart: bounds?.start ?? minSemesterStart,
+        roomEnd: bounds?.end ?? maxSemesterEnd,
+        roomWeeks: bounds?.weeks ?? maxTotalWeeks,
+      };
+      let dayList = slotsByDay.get(slot.dayOfWeek);
+      if (!dayList) {
+        dayList = [];
+        slotsByDay.set(slot.dayOfWeek, dayList);
+      }
+      dayList.push(indexed);
     }
+
+    interface VirtualSchedule {
+      id: string;
+      lesson_title: string;
+      subject: string;
+      scheduled_date: string;
+      start_time: string;
+      end_time: string;
+      notes: string;
+      status: string;
+      week_number?: number | null;
+      is_final_week?: boolean;
+      total_weeks?: number;
+      classroom_name?: string | null;
+    }
+    const resultSchedules: VirtualSchedule[] = [];
+    const current = new Date(startUtc);
+
+    while (current <= endUtc) {
+      const dateStr = current.toISOString().split('T')[0];
+      const currentDateObj = new Date(dateStr);
+      const jsDay = current.getUTCDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
+      const dbDay = jsDay === 0 ? 6 : jsDay - 1; // 0 = Mon, ..., 6 = Sun
+
+      const dayWeeklySlots = slotsByDay.get(dbDay) || [];
+      const dayConcreteRanges = concreteRangesByDate.get(dateStr) || [];
+
+      for (const item of dayWeeklySlots) {
+        const { slot, startStr, endStr, startMs, endMs, matchedRoom, roomStart, roomEnd, roomWeeks } = item;
+
+        // Skip virtual slots if the date is outside the classroom's semester bounds
+        if (roomStart && currentDateObj < roomStart) continue;
+        if (roomEnd && currentDateObj > roomEnd) continue;
+
+        const weekNumber = roomStart ? getWeekNumberForDate(currentDateObj, roomStart, roomWeeks) : null;
+        const isFinalWeek = weekNumber !== null && weekNumber === roomWeeks;
+
+        const overlapping = dayConcreteRanges.some(c => c.startMs < endMs && c.endMs > startMs);
+
+        if (!overlapping) {
+          resultSchedules.push({
+            id: `virtual_${slot.id}_${dateStr}`,
+            lesson_title: slot.subjectName || slot.subjectCode || 'วิชาทั่วไป',
+            subject: slot.subjectName || slot.subjectCode || 'วิชาทั่วไป',
+            scheduled_date: `${dateStr}T12:00:00.000Z`, // Middle of the day for calendar parsing
+            start_time: startStr,
+            end_time: endStr,
+            notes: `ตารางเรียนประจำสัปดาห์ (ห้อง: ${slot.room || matchedRoom?.name || '-'})`,
+            status: 'scheduled',
+            week_number: weekNumber,
+            is_final_week: isFinalWeek,
+            total_weeks: roomWeeks,
+            classroom_name: matchedRoom?.name || null,
+          });
+        }
+      }
+
+      current.setUTCDate(current.getUTCDate() + 1);
+    }
+
+    // Combined virtual and concrete schedules, sorted by date & time
+    const data = [...resultSchedules, ...mappedConcrete];
+    data.sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date));
+
+    return {
+      data,
+      meta: {
+        min_semester_start: minSemesterStart ? minSemesterStart.toISOString().split('T')[0] : null,
+        max_semester_end: maxSemesterEnd ? maxSemesterEnd.toISOString().split('T')[0] : null,
+        max_total_weeks: maxTotalWeeks,
+      },
+    };
   });
+
+  return NextResponse.json(payload);
 }, 'Failed to get schedules');
 
 export const POST = withAuth(async (request, user) => {
@@ -333,6 +381,7 @@ export const POST = withAuth(async (request, user) => {
     ]);
 
     invalidateCache(userCacheKey(user.id, 'dashboard'));
+    invalidateCache(userCacheKey(user.id, 'schedules'));
 
     const summary = classrooms.map(room => ({
       classroom_name: room.name,

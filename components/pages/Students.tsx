@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useRef, useDeferredValue } from 'react';
 import { createPortal } from 'react-dom';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import api from '@/services/api';
 import {
   Plus, Edit, Trash2, X, Users as UsersIcon, Loader2, Search,
@@ -44,7 +44,11 @@ interface ImportRow {
   avatar?: string | null;
 }
 
-export default function Students() {
+export default function Students({
+  initialClassrooms,
+}: {
+  initialClassrooms?: Classroom[];
+} = {}) {
   const queryClient = useQueryClient();
 
   const [showForm, setShowForm] = useState(false);
@@ -80,22 +84,72 @@ export default function Students() {
   const bulkPhotoInputRef = useRef<HTMLInputElement>(null);
   const [exampleFormatTab, setExampleFormatTab] = useState<'split' | 'single'>('split');
 
-  // ─── Query: ดึงข้อมูลนักเรียน ───
-  const { data: students = [], isLoading: loadingStudents } = useQuery<Student[]>({
-    queryKey: ['students'],
+  const deferredSearch = useDeferredValue(search);
+
+  // Reset to page 1 and clear stale selection when filters change
+  const prevFilterKey = `${deferredSearch}|${filterClassroomId}|${filterBranch}|${filterGradeLevel}`;
+  const [lastFilterKey, setLastFilterKey] = useState(prevFilterKey);
+  if (prevFilterKey !== lastFilterKey) {
+    setLastFilterKey(prevFilterKey);
+    setCurrentPage(1);
+    if (selectedStudents.length > 0) {
+      setSelectedStudents([]);
+    }
+  }
+
+  // ─── Query: ดึงข้อมูลนักเรียนแบบ Server-side Pagination ───
+  const { data: studentsPageData, isLoading: loadingStudents } = useQuery<{
+    data: Student[];
+    meta: { total: number; page: number; limit: number; total_pages: number };
+  }>({
+    queryKey: ['students', 'paginated', currentPage, itemsPerPage, deferredSearch, filterClassroomId, filterBranch, filterGradeLevel],
     queryFn: async () => {
-      const res = await api.get('/students?include_avatar=true');
-      return res.data.data || [];
+      const params: Record<string, string | number> = {
+        page: currentPage,
+        limit: itemsPerPage,
+        include_avatar: 'true',
+      };
+      if (deferredSearch.trim()) params.search = deferredSearch.trim();
+      if (filterClassroomId) params.classroom_id = filterClassroomId;
+      if (filterBranch) params.branch = filterBranch;
+      if (filterGradeLevel) params.grade_level = filterGradeLevel;
+
+      const res = await api.get('/students', { params });
+      return {
+        data: res.data.data || [],
+        meta: res.data.meta || { total: 0, page: currentPage, limit: itemsPerPage, total_pages: 0 },
+      };
     },
+    placeholderData: keepPreviousData,
   });
 
+  const paginatedStudents = useMemo(() => studentsPageData?.data || [], [studentsPageData?.data]);
+  const totalFilteredStudents = studentsPageData?.meta?.total ?? 0;
+
+  // ─── Query: ดึงสรุปจำนวนแยกตามสาขา/ระดับชั้นแบบเบา (groupBy) ───
+  const { data: studentSummary } = useQuery<{
+    totalCount: number;
+    groups: Array<{ branch: string | null; gradeLevel: string | null; count: number }>;
+  }>({
+    queryKey: ['students', 'summary'],
+    queryFn: async () => {
+      const res = await api.get('/students/summary');
+      return res.data.data || { totalCount: 0, groups: [] };
+    },
+    staleTime: 60 * 1000,
+  });
+
+  const totalAllStudents = studentSummary?.totalCount ?? totalFilteredStudents;
+
   // ─── Query: ดึงข้อมูลห้องเรียน (shared cache) ───
-  const { data: classrooms = [], isLoading: loadingClassrooms } = useQuery<Classroom[]>({
+  const { data: classrooms = initialClassrooms || [], isLoading: loadingClassrooms } = useQuery<Classroom[]>({
     queryKey: ['classrooms'],
     queryFn: async () => {
       const res = await api.get('/classrooms');
       return res.data.data || [];
     },
+    initialData: initialClassrooms && initialClassrooms.length > 0 ? initialClassrooms : undefined,
+    staleTime: 5 * 60 * 1000,
   });
 
   // ─── Query: ดึงรายชื่อสาขาที่ไม่ซ้ำ ───
@@ -117,6 +171,19 @@ export default function Students() {
   });
 
   const isLoading = loadingStudents || loadingClassrooms;
+
+  const invalidateStudentRelatedQueries = (includeTaxonomy = true) => {
+    queryClient.invalidateQueries({ queryKey: ['students'] });
+    if (includeTaxonomy) {
+      queryClient.invalidateQueries({ queryKey: ['student-branches'] });
+      queryClient.invalidateQueries({ queryKey: ['student-grade-levels'] });
+    }
+    queryClient.invalidateQueries({ queryKey: ['classrooms'], refetchType: 'active' });
+    queryClient.invalidateQueries({ queryKey: ['grades'], refetchType: 'active' });
+    queryClient.invalidateQueries({ queryKey: ['scores-matrix-data'], refetchType: 'active' });
+    queryClient.invalidateQueries({ queryKey: ['affective-students'], refetchType: 'active' });
+    queryClient.invalidateQueries({ queryKey: ['attendance-data'], refetchType: 'active' });
+  };
 
   // ─── Mutation: สร้าง/แก้ไขนักเรียน ───
   const saveMutation = useMutation({
@@ -143,14 +210,7 @@ export default function Students() {
       setShowForm(false);
       setEditing(null);
       setForm(emptyForm);
-      queryClient.invalidateQueries({ queryKey: ['students'] });
-      queryClient.invalidateQueries({ queryKey: ['student-branches'] });
-      queryClient.invalidateQueries({ queryKey: ['student-grade-levels'] });
-      queryClient.invalidateQueries({ queryKey: ['classrooms'] });
-      queryClient.invalidateQueries({ queryKey: ['grades'] });
-      queryClient.invalidateQueries({ queryKey: ['scores-matrix-data'] });
-      queryClient.invalidateQueries({ queryKey: ['affective-students'] });
-      queryClient.invalidateQueries({ queryKey: ['attendance-data'] });
+      invalidateStudentRelatedQueries();
     },
     onError: (err: { response?: { data?: { message?: string; errors?: Array<{ message: string }> } } }) => {
       const firstError = err.response?.data?.errors?.[0]?.message;
@@ -163,14 +223,7 @@ export default function Students() {
     mutationFn: (id: string | number) => api.delete('/students/' + id),
     onSuccess: (res) => {
       toast.success(res.data?.message || 'ลบนักเรียนเรียบร้อยแล้ว');
-      queryClient.invalidateQueries({ queryKey: ['students'] });
-      queryClient.invalidateQueries({ queryKey: ['student-branches'] });
-      queryClient.invalidateQueries({ queryKey: ['student-grade-levels'] });
-      queryClient.invalidateQueries({ queryKey: ['classrooms'] });
-      queryClient.invalidateQueries({ queryKey: ['grades'] });
-      queryClient.invalidateQueries({ queryKey: ['scores-matrix-data'] });
-      queryClient.invalidateQueries({ queryKey: ['affective-students'] });
-      queryClient.invalidateQueries({ queryKey: ['attendance-data'] });
+      invalidateStudentRelatedQueries();
     },
     onError: (err: { response?: { data?: { message?: string } } }) => {
       toast.error(err.response?.data?.message || 'ลบไม่สำเร็จ');
@@ -186,12 +239,7 @@ export default function Students() {
     onSuccess: () => {
       toast.success('ย้ายห้องเรียนเรียบร้อย');
       setSelectedStudents([]);
-      queryClient.invalidateQueries({ queryKey: ['students'] });
-      queryClient.invalidateQueries({ queryKey: ['classrooms'] });
-      queryClient.invalidateQueries({ queryKey: ['grades'] });
-      queryClient.invalidateQueries({ queryKey: ['scores-matrix-data'] });
-      queryClient.invalidateQueries({ queryKey: ['affective-students'] });
-      queryClient.invalidateQueries({ queryKey: ['attendance-data'] });
+      invalidateStudentRelatedQueries(false);
     },
     onError: () => {
       toast.error('ย้ายห้องเรียนไม่สำเร็จ');
@@ -207,14 +255,7 @@ export default function Students() {
       setSelectedStudents([]);
       setBulkGradeLevel('');
       setBulkBranch('');
-      queryClient.invalidateQueries({ queryKey: ['students'] });
-      queryClient.invalidateQueries({ queryKey: ['student-branches'] });
-      queryClient.invalidateQueries({ queryKey: ['student-grade-levels'] });
-      queryClient.invalidateQueries({ queryKey: ['classrooms'] });
-      queryClient.invalidateQueries({ queryKey: ['grades'] });
-      queryClient.invalidateQueries({ queryKey: ['scores-matrix-data'] });
-      queryClient.invalidateQueries({ queryKey: ['affective-students'] });
-      queryClient.invalidateQueries({ queryKey: ['attendance-data'] });
+      invalidateStudentRelatedQueries();
     },
     onError: (err: { response?: { data?: { message?: string } } }) => {
       toast.error(err.response?.data?.message || 'อัปเดตห้องย่อย/สาขาไม่สำเร็จ');
@@ -227,14 +268,7 @@ export default function Students() {
     onSuccess: (res) => {
       toast.success(res.data?.message || 'ลบนักเรียนที่เลือกเรียบร้อยแล้ว');
       setSelectedStudents([]);
-      queryClient.invalidateQueries({ queryKey: ['students'] });
-      queryClient.invalidateQueries({ queryKey: ['student-branches'] });
-      queryClient.invalidateQueries({ queryKey: ['student-grade-levels'] });
-      queryClient.invalidateQueries({ queryKey: ['classrooms'] });
-      queryClient.invalidateQueries({ queryKey: ['grades'] });
-      queryClient.invalidateQueries({ queryKey: ['scores-matrix-data'] });
-      queryClient.invalidateQueries({ queryKey: ['affective-students'] });
-      queryClient.invalidateQueries({ queryKey: ['attendance-data'] });
+      invalidateStudentRelatedQueries();
     },
     onError: (err: { response?: { data?: { message?: string } } }) => {
       toast.error(err.response?.data?.message || 'ลบไม่สำเร็จ');
@@ -250,14 +284,7 @@ export default function Students() {
     onSuccess: (res) => {
       toast.success(res.data?.message || 'ลบนักเรียนเรียบร้อยแล้ว');
       setSelectedStudents([]);
-      queryClient.invalidateQueries({ queryKey: ['students'] });
-      queryClient.invalidateQueries({ queryKey: ['student-branches'] });
-      queryClient.invalidateQueries({ queryKey: ['student-grade-levels'] });
-      queryClient.invalidateQueries({ queryKey: ['classrooms'] });
-      queryClient.invalidateQueries({ queryKey: ['grades'] });
-      queryClient.invalidateQueries({ queryKey: ['scores-matrix-data'] });
-      queryClient.invalidateQueries({ queryKey: ['affective-students'] });
-      queryClient.invalidateQueries({ queryKey: ['attendance-data'] });
+      invalidateStudentRelatedQueries();
     },
     onError: (err: { response?: { data?: { message?: string } } }) => {
       toast.error(err.response?.data?.message || 'ลบไม่สำเร็จ');
@@ -274,14 +301,7 @@ export default function Students() {
       setShowImportForm(false);
       setImportData([]);
       setImportClassroomId('');
-      queryClient.invalidateQueries({ queryKey: ['students'] });
-      queryClient.invalidateQueries({ queryKey: ['student-branches'] });
-      queryClient.invalidateQueries({ queryKey: ['student-grade-levels'] });
-      queryClient.invalidateQueries({ queryKey: ['classrooms'] });
-      queryClient.invalidateQueries({ queryKey: ['grades'] });
-      queryClient.invalidateQueries({ queryKey: ['scores-matrix-data'] });
-      queryClient.invalidateQueries({ queryKey: ['affective-students'] });
-      queryClient.invalidateQueries({ queryKey: ['attendance-data'] });
+      invalidateStudentRelatedQueries();
     },
     onError: (err: { response?: { data?: { message?: string } } }) => {
       toast.error(err.response?.data?.message || 'นำเข้าไม่สำเร็จ');
@@ -289,33 +309,6 @@ export default function Students() {
   });
 
   const isMutating = saveMutation.isPending || deleteMutation.isPending || bulkAssignMutation.isPending || bulkMetaMutation.isPending || bulkDeleteMutation.isPending || deleteAllMutation.isPending || importMutation.isPending;
-
-  const _handleExport = async () => {
-    if (filtered.length === 0) {
-      toast.error('ไม่มีข้อมูลนักเรียนสำหรับส่งออก');
-      return;
-    }
-
-    const XLSX = await import('xlsx');
-    const exportData = filtered.map(s => ({
-      'รหัสนักเรียน': s.student_code || '',
-      'ชื่อ-นามสกุล': s.name || '',
-      'ระดับชั้น': s.grade_level || '',
-      'สาขา': s.branch || '',
-      'ห้องเรียน': classrooms.find(c => String(c.id) === String(s.classroom_id))?.name || s.classroom_name || 'ไม่ระบุ',
-      'อีเมล': s.email || ''
-    }));
-
-    const ws = XLSX.utils.json_to_sheet(exportData);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Students");
-
-    const className = filterClassroomId ? classrooms.find(c => String(c.id) === String(filterClassroomId))?.name : 'ทั้งหมด';
-    const fileName = `รายชื่อนักเรียน_${className}_${new Date().toISOString().split('T')[0]}.xlsx`;
-
-    XLSX.writeFile(wb, fileName);
-    toast.success('ส่งออกไฟล์เรียบร้อย');
-  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -423,10 +416,10 @@ export default function Students() {
   };
 
   const handleSelectAll = () => {
-    if (filtered.length > 0 && filtered.every(s => selectedStudents.includes(s.id))) {
+    if (paginatedStudents.length > 0 && paginatedStudents.every(s => selectedStudents.includes(s.id))) {
       setSelectedStudents([]);
     } else {
-      setSelectedStudents(filtered.map(s => s.id));
+      setSelectedStudents(paginatedStudents.map(s => s.id));
     }
   };
 
@@ -467,7 +460,7 @@ export default function Students() {
     const targetClassName = isFiltered ? classrooms.find(c => String(c.id) === String(filterClassroomId))?.name || 'ห้องเรียนที่เลือก' : 'ทั้งหมด';
     const msg = isFiltered
       ? `ยืนยันการลบนักเรียนทั้งหมดในห้องเรียน "${targetClassName}" ใช่หรือไม่? (ข้อมูลคะแนนและประวัติการประเมินของนักเรียนจะถูกลบไปด้วย)`
-      : `ยืนยันการลบนักเรียนทั้งหมด (${students.length} คน) ใช่หรือไม่? การกระทำนี้ไม่สามารถย้อนกลับได้!`;
+      : `ยืนยันการลบนักเรียนทั้งหมด (${totalAllStudents} คน) ใช่หรือไม่? การกระทำนี้ไม่สามารถย้อนกลับได้!`;
 
     if (!window.confirm(msg)) return;
     deleteAllMutation.mutate(isFiltered ? filterClassroomId : undefined);
@@ -610,66 +603,29 @@ export default function Students() {
     importMutation.mutate(payload);
   };
 
-  const deferredSearch = useDeferredValue(search);
-
-  const filtered = useMemo(() => {
-    const q = deferredSearch.toLowerCase();
-    return students.filter(s => {
-      const matchSearch = !q || s.name?.toLowerCase().includes(q) || s.student_code?.toLowerCase().includes(q);
-      const matchClass = filterClassroomId ? String(s.classroom_id) === String(filterClassroomId) : true;
-      const matchBranch = filterBranch
-        ? filterBranch === '__NONE__'
-          ? !s.branch
-          : (s.branch || '') === filterBranch
-        : true;
-      const matchGradeLevel = filterGradeLevel
-        ? filterGradeLevel === '__NONE__'
-          ? !s.grade_level
-          : (s.grade_level || '') === filterGradeLevel
-        : true;
-      return matchSearch && matchClass && matchBranch && matchGradeLevel;
-    });
-  }, [students, deferredSearch, filterClassroomId, filterBranch, filterGradeLevel]);
-
-  // Group students by branch for summary display
+  // Group students by branch for summary display (from lightweight DB groupBy summary)
   const branchGroups = useMemo(() => {
     const groups = new Map<string, number>();
-    for (const s of students) {
-      const b = s.branch || 'ไม่ระบุสาขา';
-      groups.set(b, (groups.get(b) || 0) + 1);
+    for (const row of studentSummary?.groups || []) {
+      const b = row.branch || 'ไม่ระบุสาขา';
+      groups.set(b, (groups.get(b) || 0) + row.count);
     }
     return Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0], 'th'));
-  }, [students]);
+  }, [studentSummary]);
 
   // Group students by grade level (within selected branch, or all students)
   const gradeLevelGroups = useMemo(() => {
-    const pool = filterBranch
-      ? students.filter(s => filterBranch === '__NONE__' ? !s.branch : (s.branch || '') === filterBranch)
-      : students;
     const groups = new Map<string, number>();
-    for (const s of pool) {
-      const g = s.grade_level || 'ไม่ระบุระดับ';
-      groups.set(g, (groups.get(g) || 0) + 1);
+    for (const row of studentSummary?.groups || []) {
+      if (filterBranch) {
+        const matches = filterBranch === '__NONE__' ? !row.branch : (row.branch || '') === filterBranch;
+        if (!matches) continue;
+      }
+      const g = row.gradeLevel || 'ไม่ระบุระดับ';
+      groups.set(g, (groups.get(g) || 0) + row.count);
     }
     return Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0], 'th'));
-  }, [students, filterBranch]);
-
-  // Paginated subset
-  const paginatedStudents = useMemo(() => {
-    const start = (currentPage - 1) * itemsPerPage;
-    return filtered.slice(start, start + itemsPerPage);
-  }, [filtered, currentPage, itemsPerPage]);
-
-  // Reset to page 1 and clear stale selection when filters change — derived from useMemo instead of useEffect
-  const prevFilterKey = `${search}|${filterClassroomId}|${filterBranch}|${filterGradeLevel}`;
-  const [lastFilterKey, setLastFilterKey] = useState(prevFilterKey);
-  if (prevFilterKey !== lastFilterKey) {
-    setLastFilterKey(prevFilterKey);
-    setCurrentPage(1);
-    if (selectedStudents.length > 0) {
-      setSelectedStudents([]);
-    }
-  }
+  }, [studentSummary, filterBranch]);
 
   if (isLoading) return <div className="space-y-4">{[1, 2, 3].map(i => <div key={i} className="skeleton h-24 rounded-2xl" />)}</div>;
 
@@ -679,10 +635,10 @@ export default function Students() {
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-800 mb-1">นักเรียน</h1>
-          <p className="text-slate-500 text-sm">ทั้งหมด {students.length} คน</p>
+          <p className="text-slate-500 text-sm">ทั้งหมด {totalAllStudents} คน{totalFilteredStudents !== totalAllStudents ? ` (ตรงตามตัวกรอง ${totalFilteredStudents} คน)` : ''}</p>
         </div>
         <div className="flex flex-wrap gap-2 w-full sm:w-auto">
-          {students.length > 0 && (
+          {totalAllStudents > 0 && (
             <button
               onClick={handleDeleteAll}
               disabled={isMutating}
@@ -953,18 +909,18 @@ export default function Students() {
       )}
 
       {/* Select All Checkbox (Only if there are students) */}
-      {filtered.length > 0 && (
+      {paginatedStudents.length > 0 && (
         <div className="flex items-center px-2 py-1 gap-3">
           <label className="flex items-center gap-2 cursor-pointer group">
             <input
               type="checkbox"
               className="sr-only peer"
-              checked={filtered.length > 0 && filtered.every(s => selectedStudents.includes(s.id))}
+              checked={paginatedStudents.length > 0 && paginatedStudents.every(s => selectedStudents.includes(s.id))}
               onChange={handleSelectAll}
               aria-label="เลือกทั้งหมดบนหน้าจอนี้"
             />
-            <div className={`w-5 h-5 rounded border flex items-center justify-center transition-all peer-focus:ring-2 peer-focus:ring-indigo-500 ${filtered.length > 0 && filtered.every(s => selectedStudents.includes(s.id)) ? 'bg-indigo-500 border-indigo-500' : 'border-slate-600 group-hover:border-indigo-400 bg-indigo-50'}`}>
-              {filtered.length > 0 && filtered.every(s => selectedStudents.includes(s.id)) && <CheckCircle className="w-3.5 h-3.5 text-slate-800" />}
+            <div className={`w-5 h-5 rounded border flex items-center justify-center transition-all peer-focus:ring-2 peer-focus:ring-indigo-500 ${paginatedStudents.length > 0 && paginatedStudents.every(s => selectedStudents.includes(s.id)) ? 'bg-indigo-500 border-indigo-500' : 'border-slate-600 group-hover:border-indigo-400 bg-indigo-50'}`}>
+              {paginatedStudents.length > 0 && paginatedStudents.every(s => selectedStudents.includes(s.id)) && <CheckCircle className="w-3.5 h-3.5 text-slate-800" />}
             </div>
             <span className="text-sm text-slate-600 group-hover:text-slate-700">เลือกทั้งหมดบนหน้าจอนี้</span>
           </label>
@@ -973,7 +929,7 @@ export default function Students() {
 
       {/* Students List */}
       <div className="space-y-3">
-        {filtered.length === 0 ? (
+        {paginatedStudents.length === 0 ? (
           <div className="glass p-14 text-center">
             <div className="w-16 h-16 mx-auto rounded-2xl bg-indigo-50 flex items-center justify-center mb-3">
               <UsersIcon className="w-7 h-7 text-slate-700" />
@@ -1051,10 +1007,10 @@ export default function Students() {
       </div>
 
       {/* Pagination */}
-      {filtered.length > 0 && (
+      {totalFilteredStudents > 0 && (
         <Pagination
           currentPage={currentPage}
-          totalItems={filtered.length}
+          totalItems={totalFilteredStudents}
           itemsPerPage={itemsPerPage}
           onPageChange={setCurrentPage}
           onPageSizeChange={(size) => { setItemsPerPage(size); setCurrentPage(1); }}
@@ -1647,7 +1603,6 @@ export default function Students() {
         <StudentExcelModal
           isOpen={showExportModal}
           onClose={() => setShowExportModal(false)}
-          students={students}
           classrooms={classrooms}
           filterClassroomId={filterClassroomId}
           selectedStudentIds={selectedStudents}

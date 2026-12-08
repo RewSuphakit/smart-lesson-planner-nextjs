@@ -98,41 +98,47 @@ export const getServerSession = cache(async (): Promise<ServerSessionResult> => 
       return { user: null };
     }
 
-    const [dbUser, semesters] = await Promise.all([
-      withDbRetry(() =>
-        prisma.user.findUnique({
-          where: { id: userId },
-          select: {
-            id: true,
-            email: true,
-            name: true,
-            role: true,
-            avatar: true,
-            emailVerified: true,
-            createdAt: true,
-            password: true,
-            googleId: true,
-          },
-        })
+    const [safeUser, semesters] = await Promise.all([
+      getOrSetCache<User | null>(
+        userCacheKey(userId, 'profile'),
+        60,
+        async () => {
+          const dbUser = await withDbRetry(() =>
+            prisma.user.findUnique({
+              where: { id: userId },
+              select: {
+                id: true,
+                email: true,
+                name: true,
+                role: true,
+                avatar: true,
+                emailVerified: true,
+                createdAt: true,
+                password: true,
+                googleId: true,
+              },
+            })
+          );
+          if (!dbUser) return null;
+          return {
+            id: dbUser.id,
+            email: dbUser.email,
+            name: dbUser.name,
+            role: dbUser.role,
+            avatar: dbUser.avatar,
+            emailVerified: dbUser.emailVerified,
+            createdAt: dbUser.createdAt.toISOString(),
+            hasPassword: Boolean(dbUser.password),
+            isGoogleUser: Boolean(dbUser.googleId),
+          };
+        }
       ),
       fetchUserSemestersForSSR(userId).catch(() => undefined),
     ]);
 
-    if (!dbUser) {
+    if (!safeUser) {
       return { user: null };
     }
-
-    const safeUser: User = {
-      id: dbUser.id,
-      email: dbUser.email,
-      name: dbUser.name,
-      role: dbUser.role,
-      avatar: dbUser.avatar,
-      emailVerified: dbUser.emailVerified,
-      createdAt: dbUser.createdAt.toISOString(),
-      hasPassword: Boolean(dbUser.password),
-      isGoogleUser: Boolean(dbUser.googleId),
-    };
 
     return {
       user: safeUser,

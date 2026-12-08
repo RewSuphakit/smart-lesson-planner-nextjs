@@ -76,6 +76,7 @@ export const PUT = withAuth<{ id: string }>(async (request, user, { params }) =>
   await prisma.weeklySchedule.update({ where: { id: Number(id) }, data: updateData });
   invalidateCache(userCacheKey(user.id, 'timetable'));
   invalidateCache(userCacheKey(user.id, 'dashboard'));
+  invalidateCache(userCacheKey(user.id, 'schedules'));
   return NextResponse.json({ message: 'Entry updated' });
 }, 'Failed to update entry');
 
@@ -91,5 +92,6 @@ export const DELETE = withAuth<{ id: string }>(async (request, user, { params })
   await prisma.weeklySchedule.delete({ where: { id: Number(id) } });
   invalidateCache(userCacheKey(user.id, 'timetable'));
   invalidateCache(userCacheKey(user.id, 'dashboard'));
+  invalidateCache(userCacheKey(user.id, 'schedules'));
   return NextResponse.json({ message: 'Entry deleted' });
 }, 'Failed to delete entry');

@@ -105,6 +105,7 @@ export const PUT = withAuth<{ id: string }>(async (request, user, { params }) =>
   invalidateCache(userCacheKey(user.id, 'attendance'));
   invalidateCache(userCacheKey(user.id, 'timetable'));
   invalidateCache(userCacheKey(user.id, 'dashboard'));
+  invalidateCache(userCacheKey(user.id, 'schedules'));
 
   return NextResponse.json({ message: 'Updated' });
 }, 'Failed');
@@ -132,6 +133,7 @@ export const DELETE = withAuth<{ id: string }>(async (request, user, { params })
   invalidateCache(userCacheKey(user.id, 'attendance'));
   invalidateCache(userCacheKey(user.id, 'timetable'));
   invalidateCache(userCacheKey(user.id, 'dashboard'));
+  invalidateCache(userCacheKey(user.id, 'schedules'));
 
   return NextResponse.json({ message: 'Deleted' });
 }, 'Failed');

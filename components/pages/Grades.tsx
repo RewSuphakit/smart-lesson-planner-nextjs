@@ -21,7 +21,7 @@ import ClassroomCardPicker from '@/components/ClassroomCardPicker';
 import SectionSwitcher from '@/components/SectionSwitcher';
 import { parseClassroomName } from '@/lib/classroom';
 import { buildStudentSectionGroups } from '@/lib/studentSections';
-import GradesSettingsDrawer from '@/components/GradesSettingsDrawer';
+const GradesSettingsDrawer = dynamic(() => import('@/components/GradesSettingsDrawer'), { ssr: false });
 import GradesAnalyticsHeader from '@/components/GradesAnalyticsHeader';
 const GradePdfModal = dynamic(() => import('@/components/GradePdfModal'), { ssr: false });
 const GradeCsvModal = dynamic(() => import('@/components/GradeCsvModal'), { ssr: false });
@@ -40,7 +40,11 @@ import {
 
 export type { Classroom, Criterion, ReportStudent, Weights };
 
-export default function Grades() {
+export default function Grades({
+  initialClassrooms,
+}: {
+  initialClassrooms?: Classroom[];
+} = {}) {
   const queryClient = useQueryClient();
 
   const [selectedClass, setSelectedClass] = useState<string>('');
@@ -82,12 +86,14 @@ export default function Grades() {
   const activeNameStyle = useMemo<React.CSSProperties>(() => ({ minWidth: '180px' }), []);
 
   // ─── Query: ดึงข้อมูลห้องเรียน ───
-  const { data: classrooms = EMPTY_CLASSROOMS, isLoading: loadingClassrooms } = useQuery<Classroom[]>({
+  const { data: classrooms = initialClassrooms || EMPTY_CLASSROOMS, isLoading: loadingClassrooms } = useQuery<Classroom[]>({
     queryKey: ['classrooms'],
     queryFn: async () => {
       const res = await api.get('/classrooms');
       return res.data.data || [];
     },
+    initialData: initialClassrooms && initialClassrooms.length > 0 ? initialClassrooms : undefined,
+    staleTime: 5 * 60 * 1000,
   });
 
   const classroomObj = useMemo(() => {

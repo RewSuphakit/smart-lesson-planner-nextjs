@@ -20,7 +20,19 @@ import {
   type TimetableFormState,
 } from './schedule/index';
 
-export default function Schedule() {
+export interface ScheduleClassroomOption {
+  id: string | number;
+  name: string;
+  semester_start_date?: string | null;
+  semester_end_date?: string | null;
+  total_weeks?: number;
+}
+
+export default function Schedule({
+  initialClassrooms,
+}: {
+  initialClassrooms?: ScheduleClassroomOption[];
+} = {}) {
   const queryClient = useQueryClient();
   const { activeSemester } = useSemester();
 
@@ -85,19 +97,15 @@ export default function Schedule() {
   }, []);
 
   // ─── Query: ดึงข้อมูลห้องเรียน ───
-  const { data: classroomsList = [] } = useQuery<Array<{
-    id: string | number;
-    name: string;
-    semester_start_date?: string | null;
-    semester_end_date?: string | null;
-    total_weeks?: number;
-  }>>({
+  const { data: classroomsList = initialClassrooms || [] } = useQuery<ScheduleClassroomOption[]>({
     queryKey: ['classrooms', activeSemester?.id ?? 'active'],
     queryFn: async () => {
       const url = activeSemester?.id ? `/classrooms?semester_id=${activeSemester.id}` : '/classrooms';
       const res = await api.get(url);
       return res.data.data || [];
     },
+    initialData: initialClassrooms && initialClassrooms.length > 0 ? initialClassrooms : undefined,
+    staleTime: 5 * 60 * 1000,
   });
 
   // ─── Query: ดึงข้อมูลตารางเรียนรายสัปดาห์ (Timetable) ───

@@ -170,6 +170,7 @@ export const POST = withAuth(async (request, user) => {
   invalidateCache(userCacheKey(user.id, 'classrooms'));
   invalidateCache(userCacheKey(user.id, 'timetable'));
   invalidateCache(userCacheKey(user.id, 'dashboard'));
+  invalidateCache(userCacheKey(user.id, 'schedules'));
 
   return NextResponse.json({
     data: {

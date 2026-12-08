@@ -16,17 +16,35 @@ export const GET = withAuth(async (request, user) => {
   const gradeLevel = searchParams.get('grade_level');
 
   const where: Record<string, unknown> = { userId: user.id };
+  const andConditions: Array<Record<string, unknown>> = [];
   if (classroomId) where.classroomId = Number(classroomId);
-  if (branch) where.branch = branch;
-  if (gradeLevel) where.gradeLevel = gradeLevel;
+  if (branch) {
+    if (branch === '__NONE__') {
+      andConditions.push({ OR: [{ branch: null }, { branch: '' }] });
+    } else {
+      where.branch = branch;
+    }
+  }
+  if (gradeLevel) {
+    if (gradeLevel === '__NONE__') {
+      andConditions.push({ OR: [{ gradeLevel: null }, { gradeLevel: '' }] });
+    } else {
+      where.gradeLevel = gradeLevel;
+    }
+  }
 
   // Server-side search (name / student code) so clients don't need to load every row to filter
   const search = searchParams.get('search')?.trim();
   if (search) {
-    where.OR = [
-      { name: { contains: search } },
-      { studentCode: { contains: search } },
-    ];
+    andConditions.push({
+      OR: [
+        { name: { contains: search } },
+        { studentCode: { contains: search } },
+      ],
+    });
+  }
+  if (andConditions.length > 0) {
+    where.AND = andConditions;
   }
 
   const pageStr = searchParams.get('page');
@@ -78,31 +96,45 @@ export const GET = withAuth(async (request, user) => {
 
   if (pageStr || limitStr) {
     const page = Math.max(1, parseInt(pageStr || '1') || 1);
-    const limit = Math.max(1, parseInt(limitStr || '25') || 25);
+    const limit = Math.min(100, Math.max(1, parseInt(limitStr || '25') || 25));
     const skip = (page - 1) * limit;
+    const bypassCache = searchParams.get('fresh') === '1';
 
-    const [total, students] = await Promise.all([
-      prisma.student.count({ where }),
-      prisma.student.findMany({
-        where,
-        select: selectFields,
-        orderBy: [{ gradeLevel: 'asc' }, { studentCode: 'asc' }, { name: 'asc' }],
-        skip,
-        take: limit,
-      }),
-    ]);
+    const pageCacheKey = userCacheKey(
+      user.id,
+      'students:page',
+      `${page}:${limit}:${classroomId || 'all'}:${branch || ''}:${gradeLevel || ''}:${search || ''}:${includeAvatar ? '1' : '0'}`
+    );
+    if (bypassCache) {
+      invalidateCache(pageCacheKey);
+    }
 
-    const mappedStudents = students.map((s) => formatStudentListItem(includeAvatar ? withAvatarUrl(s) : s));
+    const paginatedPayload = await getOrSetCache(pageCacheKey, 45, async () => {
+      const [total, students] = await Promise.all([
+        prisma.student.count({ where }),
+        prisma.student.findMany({
+          where,
+          select: selectFields,
+          orderBy: [{ gradeLevel: 'asc' }, { studentCode: 'asc' }, { name: 'asc' }],
+          skip,
+          take: limit,
+        }),
+      ]);
 
-    return NextResponse.json({
-      data: mappedStudents,
-      meta: {
-        total,
-        page,
-        limit,
-        total_pages: Math.ceil(total / limit),
-      },
+      const mappedStudents = students.map((s) => formatStudentListItem(includeAvatar ? withAvatarUrl(s) : s));
+
+      return {
+        data: mappedStudents,
+        meta: {
+          total,
+          page,
+          limit,
+          total_pages: Math.ceil(total / limit),
+        },
+      };
     });
+
+    return NextResponse.json(paginatedPayload);
   }
 
   const cacheKey = userCacheKey(
@@ -300,26 +332,46 @@ export const PATCH = withAuth(async (request, user) => {
 
     const ownedStudents = await prisma.student.findMany({
       where: { id: { in: studentIds }, userId: user.id },
-      select: { id: true },
+      select: {
+        id: true,
+        midtermScore: true,
+        finalScore: true,
+        examStatus: true,
+        affectiveScore: true,
+      },
     });
-    const ownedSet = new Set(ownedStudents.map(s => s.id));
+    const ownedMap = new Map(ownedStudents.map(s => [s.id, s]));
 
     const updateOperations = [];
     for (const score of validScores) {
       const studentId = Number(score.student_id);
-      if (!ownedSet.has(studentId)) continue;
+      const existing = ownedMap.get(studentId);
+      if (!existing) continue;
 
       const dataToUpdate: Record<string, unknown> = {};
       if (score.midterm_score !== undefined) {
-        dataToUpdate.midtermScore = sanitizeExamScore(score.midterm_score, false);
+        const nextMidterm = sanitizeExamScore(score.midterm_score, false);
+        const curMidterm = existing.midtermScore !== null ? Number(existing.midtermScore) : null;
+        if (nextMidterm !== curMidterm) {
+          dataToUpdate.midtermScore = nextMidterm;
+        }
       }
       if (score.final_score !== undefined || score.exam_status !== undefined) {
         const { finalScore, examStatus } = sanitizeFinalExamPayload(score.final_score, score.exam_status);
-        dataToUpdate.finalScore = finalScore;
-        dataToUpdate.examStatus = examStatus;
+        const curFinal = existing.finalScore !== null ? Number(existing.finalScore) : null;
+        if (finalScore !== curFinal) {
+          dataToUpdate.finalScore = finalScore;
+        }
+        if (examStatus !== existing.examStatus) {
+          dataToUpdate.examStatus = examStatus;
+        }
       }
       if (score.affective_score !== undefined) {
-        dataToUpdate.affectiveScore = sanitizeExamScore(score.affective_score, false);
+        const nextAffective = sanitizeExamScore(score.affective_score, false);
+        const curAffective = existing.affectiveScore !== null ? Number(existing.affectiveScore) : null;
+        if (nextAffective !== curAffective) {
+          dataToUpdate.affectiveScore = nextAffective;
+        }
       }
       if (Object.keys(dataToUpdate).length > 0) {
         updateOperations.push(

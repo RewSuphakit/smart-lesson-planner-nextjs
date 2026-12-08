@@ -6,11 +6,11 @@ const api = axios.create({
   withCredentials: true,
 });
 
-// Prevent stale browser HTTP cache on every request
+// Prevent stale browser HTTP cache on GET requests (mutations don't need cache-control headers)
 api.interceptors.request.use((config) => {
-  // Ensure browser never serves stale cached GET responses
-  config.headers['Cache-Control'] = 'no-cache';
-  config.headers['Pragma'] = 'no-cache';
+  if (!config.method || config.method.toLowerCase() === 'get') {
+    config.headers['Cache-Control'] = 'no-cache';
+  }
   return config;
 });
 

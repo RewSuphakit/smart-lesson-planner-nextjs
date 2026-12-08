@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import prisma, { withDbRetry } from '@/lib/prisma';
 import { requireAuth, getAuthUser, clearAuthCookie, AuthError, handleAuthError } from '@/lib/auth';
 import { persistAvatarDataUri, removeAvatarFileIfLocal } from '@/lib/avatarStorage';
+import { getOrSetCache, invalidateCache, userCacheKey } from '@/lib/cache';
 
 import bcrypt from 'bcryptjs';
 
@@ -14,36 +15,45 @@ export async function GET(request: NextRequest) {
       return response;
     }
 
-    const user = await withDbRetry(() =>
-      prisma.user.findUnique({
-        where: { id: authUser.id },
-        select: { 
-          id: true, 
-          email: true, 
-          name: true, 
-          role: true, 
-          avatar: true, 
-          emailVerified: true, 
-          createdAt: true,
-          password: true,
-          googleId: true 
-        },
-      })
+    const cachedUser = await getOrSetCache(
+      userCacheKey(authUser.id, 'profile'),
+      60,
+      async () => {
+        const user = await withDbRetry(() =>
+          prisma.user.findUnique({
+            where: { id: authUser.id },
+            select: {
+              id: true,
+              email: true,
+              name: true,
+              role: true,
+              avatar: true,
+              emailVerified: true,
+              createdAt: true,
+              password: true,
+              googleId: true,
+            },
+          })
+        );
+        if (!user) return null;
+        const { password, googleId, ...safeUser } = user;
+        return {
+          ...safeUser,
+          createdAt: safeUser.createdAt.toISOString(),
+          hasPassword: !!password,
+          isGoogleUser: !!googleId,
+        };
+      }
     );
 
-    if (!user) {
+    if (!cachedUser) {
       const response = NextResponse.json({ user: null }, { status: 200 });
       clearAuthCookie(response);
       return response;
     }
 
-    const { password, googleId, ...safeUser } = user;
-    const response = NextResponse.json({ 
-      user: {
-        ...safeUser,
-        hasPassword: !!password,
-        isGoogleUser: !!googleId
-      } 
+    const response = NextResponse.json({
+      user: cachedUser,
     });
 
     // Ensure client indicator cookie is present when user session is active
@@ -111,6 +121,8 @@ export async function PUT(request: NextRequest) {
       select: { id: true, email: true, name: true, role: true, avatar: true, emailVerified: true, createdAt: true },
     });
 
+    invalidateCache(userCacheKey(authUser.id, 'profile'));
+
     return NextResponse.json({ message: 'Profile updated', user: updatedUser });
   } catch (error) {
     if (error instanceof AuthError) return handleAuthError();
@@ -156,6 +168,8 @@ export async function DELETE(request: NextRequest) {
     await prisma.user.delete({
       where: { id: authUser.id },
     });
+
+    invalidateCache(`u:${authUser.id}:`);
 
     const response = NextResponse.json({ message: 'ลบบัญชีผู้ใช้และข้อมูลทั้งหมดเรียบร้อยแล้ว' });
     clearAuthCookie(response);

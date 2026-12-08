@@ -3,6 +3,7 @@ import { OAuth2Client } from 'google-auth-library';
 import prisma, { withDbRetry } from '@/lib/prisma';
 import { generateToken, setAuthCookie } from '@/lib/auth';
 import { protectRequest, authLimiter } from '@/lib/arcjet';
+import { invalidateCache, userCacheKey } from '@/lib/cache';
 
 function cleanString(str?: string | null): string {
   if (!str) return '';
@@ -133,6 +134,7 @@ export async function POST(request: NextRequest) {
     }
 
     const token = generateToken(user, undefined, 'google');
+    invalidateCache(userCacheKey(user.id, 'profile'));
 
     const response = NextResponse.json({
       message: 'Google login successful',

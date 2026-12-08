@@ -20,6 +20,20 @@ function getExcelColumnLetter(colIndex: number): string {
   return letter;
 }
 
+const THAI_STATUS_SHORT: Record<string, string> = {
+  present: 'มา',
+  late: 'สาย',
+  absent: 'ขาด',
+  leave: 'ลา',
+};
+
+const THAI_STATUS_FULL: Record<string, string> = {
+  present: 'มาเรียน',
+  late: 'สาย',
+  absent: 'ขาด',
+  leave: 'ลา',
+};
+
 export async function GET(request: NextRequest) {
   try {
     const user = requireAuth(request);
@@ -114,27 +128,44 @@ export async function GET(request: NextRequest) {
 
     const students = activeSectionGroup ? activeSectionGroup.students : sortedAllStudents;
     const activeStudentIdSet = new Set(students.map(s => s.id));
-    const records = activeSectionGroup
-      ? allRecords.filter(r => activeStudentIdSet.has(r.studentId))
-      : allRecords;
+    const studentById = new Map(sortedAllStudents.map(s => [s.id, s]));
 
-    // Find unique dates in sorted order for the active scope
-    const uniqueDates = Array.from(
-      new Set(records.map(r => r.date.toISOString().split('T')[0]))
-    ).sort();
-
-    // Map range records by student_id
+    // Single-pass indexing over allRecords: O(R) instead of repeated O(S * R * D) filter/find scans
     const rangeMap = new Map<number, { present: number; late: number; absent: number; leave: number }>();
-    allRecords.forEach(r => {
-      if (!rangeMap.has(r.studentId)) {
-        rangeMap.set(r.studentId, { present: 0, late: 0, absent: 0, leave: 0 });
+    const rangeCountByStudent = new Map<number, number>();
+    const statusByStudentDate = new Map<number, Map<string, string>>();
+    const uniqueDatesSet = new Set<string>();
+    const records: Array<{ studentId: number; dateStr: string; status: string }> = [];
+
+    for (const r of allRecords) {
+      const dateStr = r.date.toISOString().split('T')[0];
+
+      let counts = rangeMap.get(r.studentId);
+      if (!counts) {
+        counts = { present: 0, late: 0, absent: 0, leave: 0 };
+        rangeMap.set(r.studentId, counts);
       }
-      const s = rangeMap.get(r.studentId)!;
-      if (r.status === 'present') s.present++;
-      else if (r.status === 'late') s.late++;
-      else if (r.status === 'absent') s.absent++;
-      else if (r.status === 'leave') s.leave++;
-    });
+      if (r.status === 'present') counts.present++;
+      else if (r.status === 'late') counts.late++;
+      else if (r.status === 'absent') counts.absent++;
+      else if (r.status === 'leave') counts.leave++;
+
+      rangeCountByStudent.set(r.studentId, (rangeCountByStudent.get(r.studentId) || 0) + 1);
+
+      let stuDates = statusByStudentDate.get(r.studentId);
+      if (!stuDates) {
+        stuDates = new Map<string, string>();
+        statusByStudentDate.set(r.studentId, stuDates);
+      }
+      stuDates.set(dateStr, r.status);
+
+      if (!activeSectionGroup || activeStudentIdSet.has(r.studentId)) {
+        uniqueDatesSet.add(dateStr);
+        records.push({ studentId: r.studentId, dateStr, status: r.status });
+      }
+    }
+
+    const uniqueDates = Array.from(uniqueDatesSet).sort();
 
     // Map overall records from DB groupBy by student_id
     const overallMap = new Map<number, { present: number; late: number; absent: number; leave: number }>();
@@ -153,21 +184,22 @@ export async function GET(request: NextRequest) {
       let percentsSum = 0;
       let groupFCount = 0;
       targetList.forEach(student => {
-        const studentRangeRecords = allRecords.filter(r => r.studentId === student.id);
-        const rLate = rangeMap.get(student.id)?.late || 0;
-        const rAbsent = rangeMap.get(student.id)?.absent || 0;
-        const rLeave = rangeMap.get(student.id)?.leave || 0;
+        const rangeStats = rangeMap.get(student.id);
+        const rLate = rangeStats?.late || 0;
+        const rAbsent = rangeStats?.absent || 0;
+        const rLeave = rangeStats?.leave || 0;
 
         const rangeConvertedAbsent = rAbsent + Math.floor(rLate / ratioLate) + Math.floor(rLeave / ratioLeave);
-        const rangeTotalChecked = studentRangeRecords.length;
+        const rangeTotalChecked = rangeCountByStudent.get(student.id) || 0;
         const rangePercent = rangeTotalChecked > 0
           ? Math.max(0, Math.min(100, Math.round(((rangeTotalChecked - rangeConvertedAbsent) / rangeTotalChecked) * 10000) / 100))
           : 100;
         percentsSum += rangePercent;
 
-        const oLate = overallMap.get(student.id)?.late || 0;
-        const oAbsent = overallMap.get(student.id)?.absent || 0;
-        const oLeave = overallMap.get(student.id)?.leave || 0;
+        const overallStats = overallMap.get(student.id);
+        const oLate = overallStats?.late || 0;
+        const oAbsent = overallStats?.absent || 0;
+        const oLeave = overallStats?.leave || 0;
         const overallConvertedAbsent = oAbsent + Math.floor(oLate / ratioLate) + Math.floor(oLeave / ratioLeave);
         if (overallConvertedAbsent > maxAllowedAbsences) {
           groupFCount++;
@@ -240,21 +272,23 @@ export async function GET(request: NextRequest) {
 
         const rows = targetStudents.map((student, idx) => {
           const meta = studentSectionMeta.get(student.id);
-          const studentRangeRecords = allRecords.filter(r => r.studentId === student.id);
-          const rPresent = rangeMap.get(student.id)?.present || 0;
-          const rLate = rangeMap.get(student.id)?.late || 0;
-          const rAbsent = rangeMap.get(student.id)?.absent || 0;
-          const rLeave = rangeMap.get(student.id)?.leave || 0;
+          const stuDateMap = statusByStudentDate.get(student.id);
+          const rangeStats = rangeMap.get(student.id);
+          const rPresent = rangeStats?.present || 0;
+          const rLate = rangeStats?.late || 0;
+          const rAbsent = rangeStats?.absent || 0;
+          const rLeave = rangeStats?.leave || 0;
 
           const rangeConvertedAbsent = rAbsent + Math.floor(rLate / ratioLate) + Math.floor(rLeave / ratioLeave);
-          const rangeTotalChecked = studentRangeRecords.length;
+          const rangeTotalChecked = rangeCountByStudent.get(student.id) || 0;
           const rangePercent = rangeTotalChecked > 0
             ? Math.max(0, Math.min(100, Math.round(((rangeTotalChecked - rangeConvertedAbsent) / rangeTotalChecked) * 10000) / 100))
             : 100;
 
-          const oLate = overallMap.get(student.id)?.late || 0;
-          const oAbsent = overallMap.get(student.id)?.absent || 0;
-          const oLeave = overallMap.get(student.id)?.leave || 0;
+          const overallStats = overallMap.get(student.id);
+          const oLate = overallStats?.late || 0;
+          const oAbsent = overallStats?.absent || 0;
+          const oLeave = overallStats?.leave || 0;
           const overallConvertedAbsent = oAbsent + Math.floor(oLate / ratioLate) + Math.floor(oLeave / ratioLeave);
           const isF = overallConvertedAbsent > maxAllowedAbsences;
           const statusLabel = isF ? 'หมดสิทธิ์สอบ (ข.ร.)' : 'ปกติ';
@@ -266,18 +300,10 @@ export async function GET(request: NextRequest) {
             hasMultipleSections ? (meta?.label || '-') : (meta?.gradeLevel || '-')
           ];
 
-          uniqueDates.forEach(dateStr => {
-            const rec = studentRangeRecords.find(r => r.date.toISOString().split('T')[0] === dateStr);
-            if (!rec) {
-              studentRow.push('-');
-            } else {
-              const thaiStatus = rec.status === 'present' ? 'มา' :
-                                 rec.status === 'late' ? 'สาย' :
-                                 rec.status === 'absent' ? 'ขาด' :
-                                 rec.status === 'leave' ? 'ลา' : '-';
-              studentRow.push(thaiStatus);
-            }
-          });
+          for (const dateStr of uniqueDates) {
+            const st = stuDateMap?.get(dateStr);
+            studentRow.push(st ? (THAI_STATUS_SHORT[st] ?? '-') : '-');
+          }
 
           if (uniqueDates.length > 0) {
             const R = idx + 7;
@@ -335,19 +361,15 @@ export async function GET(request: NextRequest) {
       // Detailed sheet
       const detailedHeaders = ['รหัสนักเรียน', 'ชื่อ-นามสกุล', 'ระดับชั้น/ห้อง', 'สาขาวิชา', 'วันที่', 'สถานะ'];
       const detailedRows = records.map(r => {
-        const student = students.find(s => s.id === r.studentId);
+        const student = studentById.get(r.studentId);
         const meta = student ? studentSectionMeta.get(student.id) : undefined;
-        const thaiStatus = r.status === 'present' ? 'มาเรียน' :
-                           r.status === 'late' ? 'สาย' :
-                           r.status === 'absent' ? 'ขาด' :
-                           r.status === 'leave' ? 'ลา' : r.status;
         return [
           student?.studentCode || '',
           student?.name || '',
           meta?.gradeLevel || '-',
           meta?.branch || '-',
-          r.date.toISOString().split('T')[0],
-          thaiStatus
+          r.dateStr,
+          THAI_STATUS_FULL[r.status] ?? r.status
         ];
       });
 
@@ -373,27 +395,29 @@ export async function GET(request: NextRequest) {
     } else if (fileFormat === 'json') {
       const summaryList = students.map((s, idx) => {
         const meta = studentSectionMeta.get(s.id);
-        const studentRangeRecords = allRecords.filter(r => r.studentId === s.id);
-        const rPresent = rangeMap.get(s.id)?.present || 0;
-        const rLate = rangeMap.get(s.id)?.late || 0;
-        const rAbsent = rangeMap.get(s.id)?.absent || 0;
-        const rLeave = rangeMap.get(s.id)?.leave || 0;
+        const stuDateMap = statusByStudentDate.get(s.id);
+        const rangeStats = rangeMap.get(s.id);
+        const rPresent = rangeStats?.present || 0;
+        const rLate = rangeStats?.late || 0;
+        const rAbsent = rangeStats?.absent || 0;
+        const rLeave = rangeStats?.leave || 0;
         const rangeConvertedAbsent = rAbsent + Math.floor(rLate / ratioLate) + Math.floor(rLeave / ratioLeave);
-        const rangeTotalChecked = studentRangeRecords.length;
+        const rangeTotalChecked = rangeCountByStudent.get(s.id) || 0;
         const rangePercent = rangeTotalChecked > 0
           ? Math.max(0, Math.min(100, Math.round(((rangeTotalChecked - rangeConvertedAbsent) / rangeTotalChecked) * 10000) / 100))
           : 100;
-        const oLate = overallMap.get(s.id)?.late || 0;
-        const oAbsent = overallMap.get(s.id)?.absent || 0;
-        const oLeave = overallMap.get(s.id)?.leave || 0;
+        const overallStats = overallMap.get(s.id);
+        const oLate = overallStats?.late || 0;
+        const oAbsent = overallStats?.absent || 0;
+        const oLeave = overallStats?.leave || 0;
         const overallConvertedAbsent = oAbsent + Math.floor(oLate / ratioLate) + Math.floor(oLeave / ratioLeave);
         const isF = overallConvertedAbsent > maxAllowedAbsences;
 
         const dateStatusMap: Record<string, string> = {};
-        uniqueDates.forEach(d => {
-          const rec = studentRangeRecords.find(r => r.date.toISOString().split('T')[0] === d);
-          dateStatusMap[d] = rec ? (rec.status === 'present' ? 'มา' : rec.status === 'late' ? 'สาย' : rec.status === 'absent' ? 'ขาด' : rec.status === 'leave' ? 'ลา' : '-') : '-';
-        });
+        for (const d of uniqueDates) {
+          const st = stuDateMap?.get(d);
+          dateStatusMap[d] = st ? (THAI_STATUS_SHORT[st] ?? '-') : '-';
+        }
 
         return {
           no: idx + 1,
@@ -418,12 +442,8 @@ export async function GET(request: NextRequest) {
       });
 
       const detailedList = records.map((r, idx) => {
-        const student = students.find(s => s.id === r.studentId);
+        const student = studentById.get(r.studentId);
         const meta = student ? studentSectionMeta.get(student.id) : undefined;
-        const thaiStatus = r.status === 'present' ? 'มาเรียน' :
-                           r.status === 'late' ? 'สาย' :
-                           r.status === 'absent' ? 'ขาด' :
-                           r.status === 'leave' ? 'ลา' : r.status;
         return {
           no: idx + 1,
           student_code: student?.studentCode || '',
@@ -432,8 +452,8 @@ export async function GET(request: NextRequest) {
           branch: meta?.branch || '',
           section_key: meta?.key || '__unassigned__',
           section_label: meta?.label || 'ไม่ระบุห้องย่อย',
-          date: r.date.toISOString().split('T')[0],
-          status: thaiStatus,
+          date: r.dateStr,
+          status: THAI_STATUS_FULL[r.status] ?? r.status,
         };
       });
 
@@ -478,19 +498,15 @@ export async function GET(request: NextRequest) {
       const BOM = '\uFEFF';
       const csvHeaders = ['รหัสนักเรียน', 'ชื่อ-นามสกุล', 'ระดับชั้น/ห้อง', 'สาขาวิชา', 'วันที่', 'สถานะ'];
       const csvRows = records.map(r => {
-        const student = students.find(s => s.id === r.studentId);
+        const student = studentById.get(r.studentId);
         const meta = student ? studentSectionMeta.get(student.id) : undefined;
-        const thaiStatus = r.status === 'present' ? 'มาเรียน' :
-                           r.status === 'late' ? 'สาย' :
-                           r.status === 'absent' ? 'ขาด' :
-                           r.status === 'leave' ? 'ลา' : r.status;
         return [
           student?.studentCode || '',
           student?.name || '',
           meta?.gradeLevel || '',
           meta?.branch || '',
-          r.date.toISOString().split('T')[0],
-          thaiStatus
+          r.dateStr,
+          THAI_STATUS_FULL[r.status] ?? r.status
         ];
       });
 

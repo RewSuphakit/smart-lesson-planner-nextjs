@@ -2,10 +2,12 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { useQuery } from '@tanstack/react-query';
+import api from '@/services/api';
 import { 
   FileSpreadsheet, X, Download, Copy, Check, Search, 
   CheckSquare, Square, Eye, Users, FileText, 
-  Settings2, TableProperties, Sparkles
+  Settings2, TableProperties, Sparkles, Loader2
 } from 'lucide-react';
 import toast from '@/lib/toast';
 import * as XLSX from 'xlsx';
@@ -29,7 +31,7 @@ export interface Student {
 interface StudentExcelModalProps {
   isOpen: boolean;
   onClose: () => void;
-  students: Student[];
+  students?: Student[];
   classrooms: Classroom[];
   filterClassroomId?: string;
   selectedStudentIds?: Array<string | number>;
@@ -46,7 +48,7 @@ interface ColumnOption {
 export default function StudentExcelModal({
   isOpen,
   onClose,
-  students,
+  students: providedStudents,
   classrooms,
   filterClassroomId = '',
   selectedStudentIds = [],
@@ -54,6 +56,19 @@ export default function StudentExcelModal({
   const [mounted, setMounted] = useState(false);
   const [copied, setCopied] = useState(false);
   const [searchPreview, setSearchPreview] = useState('');
+
+  // Lazy-fetch full lightweight list (without avatars) only when modal opens if not supplied
+  const { data: fetchedStudents = [], isLoading: loadingExportStudents } = useQuery<Student[]>({
+    queryKey: ['students', 'export-all'],
+    queryFn: async () => {
+      const res = await api.get('/students?include_avatar=false');
+      return res.data.data || [];
+    },
+    enabled: isOpen && !providedStudents,
+    staleTime: 60 * 1000,
+  });
+
+  const students = providedStudents ?? fetchedStudents;
   
   // Scope of export: 'current_filter' | 'all' | 'selected_only'
   const [exportScope, setExportScope] = useState<'current_filter' | 'all' | 'selected_only'>(
@@ -572,7 +587,15 @@ export default function StudentExcelModal({
                 </tr>
               </thead>
               <tbody>
-                {previewStudents.length === 0 ? (
+                {loadingExportStudents ? (
+                  <tr>
+                    <td colSpan={activeCols.length + 1} className="p-8 text-center text-slate-500">
+                      <span className="inline-flex items-center gap-2">
+                        <Loader2 className="w-4 h-4 animate-spin text-emerald-600" /> กำลังโหลดรายชื่อนักเรียน...
+                      </span>
+                    </td>
+                  </tr>
+                ) : previewStudents.length === 0 ? (
                   <tr>
                     <td colSpan={activeCols.length + 1} className="p-8 text-center text-slate-400">
                       ไม่พบข้อมูลที่ตรงกับเงื่อนไขการค้นหา

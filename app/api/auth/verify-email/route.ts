@@ -3,6 +3,7 @@ import prisma from '@/lib/prisma';
 import { generateToken, setAuthCookie } from '@/lib/auth';
 import { protectRequest, authLimiter } from '@/lib/arcjet';
 import { verifyOtp } from '@/lib/email';
+import { invalidateCache, userCacheKey } from '@/lib/cache';
 
 export async function POST(request: NextRequest) {
   try {
@@ -112,6 +113,7 @@ export async function POST(request: NextRequest) {
     });
 
     const token = generateToken(updatedUser);
+    invalidateCache(userCacheKey(updatedUser.id, 'profile'));
 
     const response = NextResponse.json({
       message: 'ยืนยันอีเมลและเปิดใช้งานบัญชีสำเร็จ!',

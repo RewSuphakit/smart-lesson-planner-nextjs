@@ -251,12 +251,19 @@ export const POST = withAuth(async (request, user) => {
         lessonNumber: lessonNum,
         studentId: { in: Array.from(sanitizedMap.keys()) },
       },
-      select: { id: true, studentId: true },
+      select: { id: true, studentId: true, assignmentScore: true, postTestScore: true },
     });
 
-    const existingMap = new Map<number, number>();
+    const existingMap = new Map<
+      number,
+      { id: number; assignmentScore: number | null; postTestScore: number | null }
+    >();
     for (const es of existingScores) {
-      existingMap.set(es.studentId, es.id);
+      existingMap.set(es.studentId, {
+        id: es.id,
+        assignmentScore: es.assignmentScore !== null ? Number(es.assignmentScore) : null,
+        postTestScore: es.postTestScore !== null ? Number(es.postTestScore) : null,
+      });
     }
 
     const updates: Array<{ id: number; assignmentScore?: number | null; postTestScore?: number | null }> = [];
@@ -269,13 +276,23 @@ export const POST = withAuth(async (request, user) => {
     }> = [];
 
     for (const [studentId, data] of sanitizedMap.entries()) {
-      const existingId = existingMap.get(studentId);
-      if (existingId) {
-        updates.push({
-          id: existingId,
-          assignmentScore: data.assignVal,
-          postTestScore: data.postVal,
-        });
+      const existing = existingMap.get(studentId);
+      if (existing) {
+        let hasDiff = false;
+        const updateData: { id: number; assignmentScore?: number | null; postTestScore?: number | null } = {
+          id: existing.id,
+        };
+        if (data.assignVal !== undefined && data.assignVal !== existing.assignmentScore) {
+          updateData.assignmentScore = data.assignVal;
+          hasDiff = true;
+        }
+        if (data.postVal !== undefined && data.postVal !== existing.postTestScore) {
+          updateData.postTestScore = data.postVal;
+          hasDiff = true;
+        }
+        if (hasDiff) {
+          updates.push(updateData);
+        }
       } else {
         creates.push({
           studentId,
@@ -287,27 +304,29 @@ export const POST = withAuth(async (request, user) => {
       }
     }
 
-    await prisma.$transaction(async (tx) => {
-      if (creates.length > 0) {
-        await tx.studentScore.createMany({
-          data: creates,
-          skipDuplicates: true,
-        });
-      }
-      const BATCH_SIZE = 25;
-      for (let i = 0; i < updates.length; i += BATCH_SIZE) {
-        const batch = updates.slice(i, i + BATCH_SIZE);
-        await Promise.all(
-          batch.map((upd) => {
-            const { id, ...updateData } = upd;
-            return tx.studentScore.update({
-              where: { id },
-              data: updateData,
-            });
-          })
-        );
-      }
-    });
+    if (creates.length > 0 || updates.length > 0) {
+      await prisma.$transaction(async (tx) => {
+        if (creates.length > 0) {
+          await tx.studentScore.createMany({
+            data: creates,
+            skipDuplicates: true,
+          });
+        }
+        const BATCH_SIZE = 25;
+        for (let i = 0; i < updates.length; i += BATCH_SIZE) {
+          const batch = updates.slice(i, i + BATCH_SIZE);
+          await Promise.all(
+            batch.map((upd) => {
+              const { id, ...updateData } = upd;
+              return tx.studentScore.update({
+                where: { id },
+                data: updateData,
+              });
+            })
+          );
+        }
+      });
+    }
 
     // Prefixes must match the cached keys: `scores:matrix:{cid}` and `grades:report:{cid}`
     invalidateCache(userCacheKey(user.id, 'scores:matrix', classroomId));

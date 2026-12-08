@@ -13,9 +13,9 @@ import { checkThaiHoliday } from '@/lib/thaiHolidays';
 
 const ScoreExcelModal = dynamic(() => import('@/components/ScoreExcelModal'), { ssr: false });
 const ScoreImportModal = dynamic(() => import('@/components/ScoreImportModal'), { ssr: false });
+const BlueprintCalculatorModal = dynamic(() => import('@/components/BlueprintCalculatorModal'), { ssr: false });
 import ClassroomCardPicker from '@/components/ClassroomCardPicker';
 import SectionSwitcher from '@/components/SectionSwitcher';
-import BlueprintCalculatorModal from '@/components/BlueprintCalculatorModal';
 import { parseClassroomName } from '@/lib/classroom';
 import { buildStudentSectionGroups } from '@/lib/studentSections';
 import {
@@ -31,7 +31,11 @@ import {
   type FullMatrixScoresMap,
 } from './scores/index';
 
-export default function Scores() {
+export default function Scores({
+  initialClassrooms,
+}: {
+  initialClassrooms?: Classroom[];
+} = {}) {
   const queryClient = useQueryClient();
 
   const [selectedClass, setSelectedClass] = useState('');
@@ -100,6 +104,7 @@ export default function Scores() {
       return res.data.data || [];
     },
     enabled: !!selectedClass,
+    staleTime: 2 * 60 * 1000,
   });
 
   const { weekDateMap, weekAttendanceMap } = useMemo(() => {
@@ -114,16 +119,19 @@ export default function Scores() {
     const uniqueDates = Array.from(new Set(validDates)).sort();
 
     const wDateMap: Record<number, string> = {};
+    const dateToWeekMap = new Map<string, number>();
     uniqueDates.forEach((dateStr, idx) => {
-      wDateMap[idx + 1] = dateStr;
+      const weekNum = idx + 1;
+      wDateMap[weekNum] = dateStr;
+      dateToWeekMap.set(dateStr, weekNum);
     });
 
     const wAttMap: Record<string, string> = {};
     allClassAttendance.forEach(r => {
       const dateStr = parseSafeDateStr(r.date);
       if (dateStr) {
-        const weekIndex = uniqueDates.indexOf(dateStr) + 1;
-        if (weekIndex > 0) {
+        const weekIndex = dateToWeekMap.get(dateStr);
+        if (weekIndex) {
           wAttMap[`${r.student_id}_${weekIndex}`] = r.status;
         }
       }
@@ -145,12 +153,14 @@ export default function Scores() {
   });
 
   // ─── Query: ดึงข้อมูลห้องเรียน (shared cache) ───
-  const { data: classrooms = [], isLoading: loadingClassrooms } = useQuery<Classroom[]>({
+  const { data: classrooms = initialClassrooms || [], isLoading: loadingClassrooms } = useQuery<Classroom[]>({
     queryKey: ['classrooms'],
     queryFn: async () => {
       const res = await api.get('/classrooms');
       return res.data.data || [];
     },
+    initialData: initialClassrooms && initialClassrooms.length > 0 ? initialClassrooms : undefined,
+    staleTime: 5 * 60 * 1000,
   });
 
   const classroomObj = useMemo(() => {
@@ -1523,37 +1533,39 @@ export default function Scores() {
           )}
 
           {/* Calculator Modal */}
-          <BlueprintCalculatorModal
-            isOpen={showCalculator}
-            onClose={() => setShowCalculator(false)}
-            curriculumWeeks={curriculumWeeks}
-            setCurriculumWeeks={setCurriculumWeeks}
-            hasMidterm={hasMidtermCalculator}
-            setHasMidterm={setHasMidtermCalculator}
-            scoreScaleMode={scoreScaleMode}
-            setScoreScaleMode={setScoreScaleMode}
-            standardWeeklyBaseScore={standardWeeklyBaseScore}
-            setStandardWeeklyBaseScore={setStandardWeeklyBaseScore}
-            totalAcademicScore={totalAcademicScore}
-            setTotalAcademicScore={setTotalAcademicScore}
-            theoryHoursPerWeek={theoryHoursPerWeek}
-            setTheoryHoursPerWeek={setTheoryHoursPerWeek}
-            practiceHoursPerWeek={practiceHoursPerWeek}
-            setPracticeHoursPerWeek={setPracticeHoursPerWeek}
-            onCalculate={(tWeeks, midExam) => {
-              calculateBlueprint(tWeeks);
-              if (!isPws && selectedClass) {
-                const currentWeight = Number(classroomObj?.midterm_weight ?? 0);
-                if (midExam && currentWeight === 0) {
-                  api.put(`/classrooms/${selectedClass}`, { midterm_weight: 15 })
-                    .then(() => queryClient.invalidateQueries({ queryKey: ['classrooms'] }));
-                } else if (!midExam && currentWeight > 0) {
-                  api.put(`/classrooms/${selectedClass}`, { midterm_weight: 0 })
-                    .then(() => queryClient.invalidateQueries({ queryKey: ['classrooms'] }));
+          {showCalculator && (
+            <BlueprintCalculatorModal
+              isOpen={showCalculator}
+              onClose={() => setShowCalculator(false)}
+              curriculumWeeks={curriculumWeeks}
+              setCurriculumWeeks={setCurriculumWeeks}
+              hasMidterm={hasMidtermCalculator}
+              setHasMidterm={setHasMidtermCalculator}
+              scoreScaleMode={scoreScaleMode}
+              setScoreScaleMode={setScoreScaleMode}
+              standardWeeklyBaseScore={standardWeeklyBaseScore}
+              setStandardWeeklyBaseScore={setStandardWeeklyBaseScore}
+              totalAcademicScore={totalAcademicScore}
+              setTotalAcademicScore={setTotalAcademicScore}
+              theoryHoursPerWeek={theoryHoursPerWeek}
+              setTheoryHoursPerWeek={setTheoryHoursPerWeek}
+              practiceHoursPerWeek={practiceHoursPerWeek}
+              setPracticeHoursPerWeek={setPracticeHoursPerWeek}
+              onCalculate={(tWeeks, midExam) => {
+                calculateBlueprint(tWeeks);
+                if (!isPws && selectedClass) {
+                  const currentWeight = Number(classroomObj?.midterm_weight ?? 0);
+                  if (midExam && currentWeight === 0) {
+                    api.put(`/classrooms/${selectedClass}`, { midterm_weight: 15 })
+                      .then(() => queryClient.invalidateQueries({ queryKey: ['classrooms'] }));
+                  } else if (!midExam && currentWeight > 0) {
+                    api.put(`/classrooms/${selectedClass}`, { midterm_weight: 0 })
+                      .then(() => queryClient.invalidateQueries({ queryKey: ['classrooms'] }));
+                  }
                 }
-              }
-            }}
-          />
+              }}
+            />
+          )}
 
           {/* Excel Live Preview & Export Modal */}
           {showExportModal && (

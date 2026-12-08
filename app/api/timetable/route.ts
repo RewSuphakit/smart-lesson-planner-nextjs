@@ -209,6 +209,7 @@ export const POST = withAuth(async (request, user) => {
 
   invalidateCache(userCacheKey(user.id, 'timetable'));
   invalidateCache(userCacheKey(user.id, 'dashboard'));
+  invalidateCache(userCacheKey(user.id, 'schedules'));
   return NextResponse.json({ data: entry }, { status: 201 });
 }, 'Failed to create timetable');
 
@@ -234,5 +235,6 @@ export const DELETE = withAuth(async (request, user) => {
   await prisma.weeklySchedule.deleteMany({ where: deleteWhere });
   invalidateCache(userCacheKey(user.id, 'timetable'));
   invalidateCache(userCacheKey(user.id, 'dashboard'));
+  invalidateCache(userCacheKey(user.id, 'schedules'));
   return NextResponse.json({ message: 'Timetable cleared' });
 }, 'Failed to clear timetable');

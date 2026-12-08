@@ -145,14 +145,15 @@ interface ClassroomMinimal {
 }
 
 /**
- * Calculates at-risk students based on attendance records and classroom policies.
+ * Internal helper returning both at-risk students and the total student count
+ * across the provided classrooms so callers avoid a redundant `student.count` query.
  */
-export async function calculateAtRiskStudents(
+async function calculateAtRiskStudentsWithCount(
   userId: number,
   classrooms: ClassroomMinimal[]
-): Promise<AtRiskStudent[]> {
+): Promise<{ atRiskStudents: AtRiskStudent[]; studentCount: number }> {
   const classroomIds = classrooms.map((c) => c.id);
-  if (classroomIds.length === 0) return [];
+  if (classroomIds.length === 0) return { atRiskStudents: [], studentCount: 0 };
 
   const atRiskStudents: AtRiskStudent[] = [];
 
@@ -257,6 +258,17 @@ export async function calculateAtRiskStudents(
     }
   }
 
+  return { atRiskStudents, studentCount: students.length };
+}
+
+/**
+ * Calculates at-risk students based on attendance records and classroom policies.
+ */
+export async function calculateAtRiskStudents(
+  userId: number,
+  classrooms: ClassroomMinimal[]
+): Promise<AtRiskStudent[]> {
+  const { atRiskStudents } = await calculateAtRiskStudentsWithCount(userId, classrooms);
   return atRiskStudents;
 }
 
@@ -277,8 +289,8 @@ export async function fetchDashboardData(userId: number): Promise<DashboardData>
   const activeSemester = await getActiveSemester(userId);
   const semesterFilter = activeSemester ? { semesterId: activeSemester.id } : {};
 
-  // Parallelize all independent initial dashboard queries
-  const [classrooms, studentCount, weeklyHoursAgg, rawTodayTimetable] = await Promise.all([
+  // Parallelize initial dashboard queries (fetch semester weekly schedules once and sum hours in JS)
+  const [classrooms, allWeeklySchedules, unassignedStudentCount] = await Promise.all([
     withDbRetry(() =>
       prisma.classroom.findMany({
         where: { userId, ...semesterFilter },
@@ -296,26 +308,8 @@ export async function fetchDashboardData(userId: number): Promise<DashboardData>
       })
     ),
     withDbRetry(() =>
-      prisma.student.count({
-        where: {
-          userId,
-          classroom: semesterFilter.semesterId ? { semesterId: semesterFilter.semesterId } : undefined,
-        },
-      })
-    ),
-    withDbRetry(() =>
-      prisma.weeklySchedule.aggregate({
-        where: { userId, ...(activeSemester ? { semesterId: activeSemester.id } : {}) },
-        _sum: { hours: true },
-      })
-    ),
-    withDbRetry(() =>
       prisma.weeklySchedule.findMany({
-        where: {
-          userId,
-          dayOfWeek: schemaDayOfWeek,
-          ...(activeSemester ? { semesterId: activeSemester.id } : {}),
-        },
+        where: { userId, ...(activeSemester ? { semesterId: activeSemester.id } : {}) },
         include: {
           classroom: {
             select: {
@@ -327,8 +321,17 @@ export async function fetchDashboardData(userId: number): Promise<DashboardData>
         orderBy: [{ startPeriod: 'asc' }],
       })
     ),
+    !activeSemester
+      ? withDbRetry(() =>
+          prisma.student.count({
+            where: { userId, classroomId: null },
+          })
+        )
+      : Promise.resolve(0),
   ]);
   const classroomCount = classrooms.length;
+  const totalWeeklyHoursRaw = allWeeklySchedules.reduce((sum, s) => sum + (s.hours || 0), 0);
+  const rawTodayTimetable = allWeeklySchedules.filter((s) => s.dayOfWeek === schemaDayOfWeek);
 
   // Semester Active & Ended Status Calculation
   const classroomsWithDates = classrooms.filter((c) => c.semesterStartDate || activeSemester?.startDate);
@@ -362,8 +365,6 @@ export async function fetchDashboardData(userId: number): Promise<DashboardData>
 
   const isSemesterEnded = classroomsWithDates.length > 0 && allClassroomsEnded;
 
-  const atRiskStudents = await calculateAtRiskStudents(userId, classrooms);
-
   const todayTimetable = isSemesterEnded
     ? []
     : rawTodayTimetable.filter((slot) => {
@@ -380,8 +381,11 @@ export async function fetchDashboardData(userId: number): Promise<DashboardData>
     .filter((e) => e.classroomId && e.classroom)
     .map((e) => e.classroomId!);
   const uniqueClassroomIds = [...new Set(classroomIdsToCheck)];
+  const allSemesterClassroomIds = classrooms.map((c) => c.id);
 
-  const [attendanceCounts, todayAttendanceRecords] = await Promise.all([
+  // Run at-risk calculation and today's attendance stats in parallel
+  const [{ atRiskStudents, studentCount: enrolledCount }, attendanceCounts, todayAttendanceRecords] = await Promise.all([
+    calculateAtRiskStudentsWithCount(userId, classrooms),
     uniqueClassroomIds.length > 0
       ? withDbRetry(() =>
           prisma.attendance.groupBy({
@@ -394,17 +398,20 @@ export async function fetchDashboardData(userId: number): Promise<DashboardData>
           })
         )
       : Promise.resolve([]),
-    withDbRetry(() =>
-      prisma.attendance.groupBy({
-        by: ['status'],
-        where: {
-          classroom: { userId },
-          date: todayDate,
-        },
-        _count: true,
-      })
-    ),
+    allSemesterClassroomIds.length > 0
+      ? withDbRetry(() =>
+          prisma.attendance.groupBy({
+            by: ['status'],
+            where: {
+              classroomId: { in: allSemesterClassroomIds },
+              date: todayDate,
+            },
+            _count: true,
+          })
+        )
+      : Promise.resolve([]),
   ]);
+  const studentCount = enrolledCount + unassignedStudentCount;
 
   const classroomHasAttendance = new Set(attendanceCounts.map((a) => a.classroomId));
 
@@ -467,7 +474,7 @@ export async function fetchDashboardData(userId: number): Promise<DashboardData>
   const todayStats: TodayStats = {
     totalClasses: todaySchedule.length,
     checkedClasses: todaySchedule.filter((s) => s.classroom_id && s.is_attendance_checked).length,
-    totalWeeklyHours: isSemesterEnded ? 0 : (weeklyHoursAgg._sum.hours || 0),
+    totalWeeklyHours: isSemesterEnded ? 0 : totalWeeklyHoursRaw,
     todayAttendanceRate,
     isSemesterEnded,
   };

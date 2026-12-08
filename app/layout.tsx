@@ -84,8 +84,12 @@ export default async function RootLayout({
 
                 <PwaRegister />
                 {children}
-                <Analytics />
-                <SpeedInsights />
+                {Boolean(process.env.VERCEL) && (
+                  <>
+                    <Analytics />
+                    <SpeedInsights />
+                  </>
+                )}
               </ThemeProvider>
             </SemesterProvider>
           </AuthProvider>

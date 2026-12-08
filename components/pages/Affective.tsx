@@ -118,7 +118,11 @@ function AffectiveScoreInput({
   );
 }
 
-export default function Affective() {
+export default function Affective({
+  initialClassrooms,
+}: {
+  initialClassrooms?: Classroom[];
+} = {}) {
   const queryClient = useQueryClient();
 
   const [selectedClass, setSelectedClass] = useState<string>('');
@@ -141,12 +145,14 @@ export default function Affective() {
   const [resetStudentsToNew, setResetStudentsToNew] = useState(false);
 
   // ─── Query: ดึงข้อมูลห้องเรียน ───
-  const { data: classrooms = [], isLoading: loadingClassrooms } = useQuery<Classroom[]>({
+  const { data: classrooms = initialClassrooms || [], isLoading: loadingClassrooms } = useQuery<Classroom[]>({
     queryKey: ['classrooms'],
     queryFn: async () => {
       const res = await api.get('/classrooms');
       return res.data.data || [];
     },
+    initialData: initialClassrooms && initialClassrooms.length > 0 ? initialClassrooms : undefined,
+    staleTime: 5 * 60 * 1000,
   });
 
   // Find the selected classroom object to get the max affective weight (default: 20)
