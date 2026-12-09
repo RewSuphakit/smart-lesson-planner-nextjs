@@ -180,6 +180,9 @@ export const PUT = withAuth<{ id: string }>(async (request, user, { params }) =>
   invalidateCache(userCacheKey(userId, 'dashboard'));
   invalidateCache(userCacheKey(userId, 'timetable'));
   invalidateCache(userCacheKey(userId, 'schedules'));
+  invalidateCache(userCacheKey(userId, 'scores'));
+  invalidateCache(userCacheKey(userId, 'grades'));
+  invalidateCache(userCacheKey(userId, 'attendance'));
 
   return NextResponse.json({
     data: {
@@ -234,6 +237,9 @@ export const DELETE = withAuth<{ id: string }>(async (request, user, { params })
   invalidateCache(userCacheKey(userId, 'dashboard'));
   invalidateCache(userCacheKey(userId, 'timetable'));
   invalidateCache(userCacheKey(userId, 'schedules'));
+  invalidateCache(userCacheKey(userId, 'scores'));
+  invalidateCache(userCacheKey(userId, 'grades'));
+  invalidateCache(userCacheKey(userId, 'attendance'));
 
   return NextResponse.json({ message: 'ลบภาคเรียนสำเร็จ' });
 }, 'Failed to delete semester');

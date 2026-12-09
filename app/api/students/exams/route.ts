@@ -19,9 +19,32 @@ export const PUT = withAuth(async (request, user) => {
 
   const ownedStudents = await prisma.student.findMany({
     where: { id: { in: studentIds }, userId: user.id },
-    select: { id: true },
+    select: {
+      id: true,
+      classroom: {
+        select: { midtermMaxScore: true, finalMaxScore: true },
+      },
+    },
   });
-  const ownedSet = new Set(ownedStudents.map(s => s.id));
+  const ownedMaxMap = new Map(
+    ownedStudents.map((s) => [
+      s.id,
+      {
+        midterm:
+          s.classroom?.midtermMaxScore !== null &&
+          s.classroom?.midtermMaxScore !== undefined &&
+          Number(s.classroom.midtermMaxScore) > 0
+            ? Number(s.classroom.midtermMaxScore)
+            : 100,
+        final:
+          s.classroom?.finalMaxScore !== null &&
+          s.classroom?.finalMaxScore !== undefined &&
+          Number(s.classroom.finalMaxScore) > 0
+            ? Number(s.classroom.finalMaxScore)
+            : 100,
+      },
+    ])
+  );
 
   // Group students with identical score payloads so bulk updates (e.g. resetting affective score)
   // execute a single `updateMany` query instead of N individual `update` queries.
@@ -29,16 +52,17 @@ export const PUT = withAuth(async (request, user) => {
 
   for (const score of body.scores) {
     const studentId = Number(score.student_id);
-    if (!ownedSet.has(studentId)) {
+    const maxScores = ownedMaxMap.get(studentId);
+    if (!maxScores) {
       continue;
     }
 
     const dataToUpdate: Record<string, unknown> = {};
     if (score.midterm_score !== undefined) {
-      dataToUpdate.midtermScore = sanitizeExamScore(score.midterm_score, false);
+      dataToUpdate.midtermScore = sanitizeExamScore(score.midterm_score, false, maxScores.midterm);
     }
     if (score.final_score !== undefined || score.exam_status !== undefined) {
-      const { finalScore, examStatus } = sanitizeFinalExamPayload(score.final_score, score.exam_status);
+      const { finalScore, examStatus } = sanitizeFinalExamPayload(score.final_score, score.exam_status, maxScores.final);
       dataToUpdate.finalScore = finalScore;
       dataToUpdate.examStatus = examStatus;
     }

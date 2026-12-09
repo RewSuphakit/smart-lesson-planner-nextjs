@@ -11,11 +11,6 @@ import {
   calculateStudentGradeSummary,
 } from '@/lib/gradeCalculator';
 import { persistAvatarDataUri, resolveStudentAvatarUrl } from '@/lib/avatarStorage';
-import {
-  resolveSubmissionStatus,
-  isSubmissionCompleted,
-  isSubmissionMissing,
-} from '@/lib/submissionStatus';
 
 function stripThaiNamePrefix(raw: string): string {
   return raw
@@ -314,28 +309,12 @@ export async function GET(request: NextRequest) {
     ] = await Promise.all([
       prisma.scoreStructure.findMany({
         where: { classroomId: numericClassroomId },
-        select: {
-          lessonNumber: true,
-          lessonName: true,
-          assignmentTitle: true,
-          assignmentDesc: true,
-          dueDate: true,
-          isPublished: true,
-          maxAssignmentScore: true,
-          maxPostTestScore: true,
-        },
+        select: { lessonNumber: true, lessonName: true, maxAssignmentScore: true, maxPostTestScore: true },
         orderBy: { lessonNumber: 'asc' },
       }),
       prisma.studentScore.findMany({
         where: { studentId: studentId, classroomId: numericClassroomId },
-        select: {
-          lessonNumber: true,
-          assignmentScore: true,
-          postTestScore: true,
-          submissionStatus: true,
-          submittedAt: true,
-          submissionNote: true,
-        },
+        select: { lessonNumber: true, assignmentScore: true, postTestScore: true },
         orderBy: { lessonNumber: 'asc' },
       }),
       prisma.attendance.findMany({
@@ -441,23 +420,11 @@ export async function GET(request: NextRequest) {
     }
 
     // Weekly scores up to targetWeeks
-    const scoresMap = new Map<
-      number,
-      {
-        assignmentScore: number | null;
-        postTestScore: number | null;
-        submissionStatus: string;
-        submittedAt: Date | null;
-        submissionNote: string | null;
-      }
-    >();
+    const scoresMap = new Map<number, { assignmentScore: number | null; postTestScore: number | null }>();
     for (const sc of studentScores) {
       scoresMap.set(sc.lessonNumber, {
         assignmentScore: sc.assignmentScore !== null ? Number(sc.assignmentScore) : null,
         postTestScore: sc.postTestScore !== null ? Number(sc.postTestScore) : null,
-        submissionStatus: sc.submissionStatus,
-        submittedAt: sc.submittedAt,
-        submissionNote: sc.submissionNote,
       });
     }
 
@@ -483,33 +450,16 @@ export async function GET(request: NextRequest) {
       if (assignmentScore !== null) sumAssignRaw += assignmentScore;
       if (postTestScore !== null) sumPostTestRaw += postTestScore;
 
-      // Skip unpublished assignments unless the student already has a record
-      if (st && st.isPublished === false && !sc) {
-        continue;
-      }
-
-      const submissionStatus = resolveSubmissionStatus({
-        submissionStatus: sc?.submissionStatus,
-        assignmentScore,
-      });
-      const isAssignmentSubmitted = isSubmissionCompleted(submissionStatus);
-      const isMissingAssignment = isSubmissionMissing(submissionStatus, maxAssignment);
-      const isGraded = assignmentScore !== null && assignmentScore > 0;
+      const isAssignmentSubmitted = assignmentScore !== null && assignmentScore > 0;
+      const isMissingAssignment = maxAssignment > 0 && !isAssignmentSubmitted;
 
       weeklyLessons.push({
         lesson_number: w,
         lesson_name: st?.lessonName || `สัปดาห์ที่ ${w}`,
-        assignment_title: st?.assignmentTitle ?? null,
-        assignment_desc: st?.assignmentDesc ?? null,
-        due_date: st?.dueDate ? st.dueDate.toISOString().split('T')[0] : null,
         max_assignment: maxAssignment,
         max_post_test: maxPostTest,
         assignment_score: assignmentScore,
         post_test_score: postTestScore,
-        submission_status: submissionStatus,
-        submitted_at: sc?.submittedAt ? sc.submittedAt.toISOString() : null,
-        submission_note: sc?.submissionNote ?? null,
-        is_graded: isGraded,
         is_submitted: isAssignmentSubmitted,
         is_missing: isMissingAssignment,
       });

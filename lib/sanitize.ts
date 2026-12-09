@@ -22,14 +22,14 @@ export function sanitizeScore(val: unknown): number | null {
  * Optionally allows special vocational education status codes:
  * -1 = ข.ส. (ขาดสอบ), -2 = ม.ส. (ไม่สมบูรณ์)
  */
-export function sanitizeExamScore(val: unknown, allowSpecialCodes = false): number | null {
+export function sanitizeExamScore(val: unknown, allowSpecialCodes = false, maxScore = 999.99): number | null {
   if (val === undefined || val === null || val === '') return null;
   const num = Number(val);
   if (isNaN(num)) return null;
   if (allowSpecialCodes && (num === -1 || num === -2)) {
     return num;
   }
-  return Math.min(999.99, Math.max(0, num));
+  return Math.min(maxScore, Math.max(0, num));
 }
 
 export type SanitizedExamStatus = 'normal' | 'absent_final' | 'incomplete';

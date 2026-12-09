@@ -127,29 +127,34 @@ export const POST = withAuth<{ id: string }>(async (request, user, { params }) =
         },
       });
 
-      // Clone score structures (lesson names, max scores, hours)
+      // Clone score structures, grade criteria, and students in parallel for this newly created classroom
+      const childOps: Promise<unknown>[] = [];
+
       if (sourceClassroom.scoreStructures && sourceClassroom.scoreStructures.length > 0) {
-        await tx.scoreStructure.createMany({
-          data: sourceClassroom.scoreStructures.map(s => ({
-            classroomId: newClassroom.id,
-            lessonNumber: s.lessonNumber,
-            lessonName: s.lessonName,
-            maxAssignmentScore: s.maxAssignmentScore,
-            maxPostTestScore: s.maxPostTestScore,
-            hours: s.hours,
-          })),
-        });
+        childOps.push(
+          tx.scoreStructure.createMany({
+            data: sourceClassroom.scoreStructures.map(s => ({
+              classroomId: newClassroom.id,
+              lessonNumber: s.lessonNumber,
+              lessonName: s.lessonName,
+              maxAssignmentScore: s.maxAssignmentScore,
+              maxPostTestScore: s.maxPostTestScore,
+              hours: s.hours,
+            })),
+          })
+        );
       }
 
-      // Clone grade criteria (letter grades and cut-offs)
       if (sourceClassroom.gradeCriteria && sourceClassroom.gradeCriteria.length > 0) {
-        await tx.gradeCriteria.createMany({
-          data: sourceClassroom.gradeCriteria.map(g => ({
-            classroomId: newClassroom.id,
-            grade: g.grade,
-            minScore: g.minScore,
-          })),
-        });
+        childOps.push(
+          tx.gradeCriteria.createMany({
+            data: sourceClassroom.gradeCriteria.map(g => ({
+              classroomId: newClassroom.id,
+              grade: g.grade,
+              minScore: g.minScore,
+            })),
+          })
+        );
       }
 
       let studentCount = 0;
@@ -158,21 +163,27 @@ export const POST = withAuth<{ id: string }>(async (request, user, { params }) =
       if (includeStudents && 'students' in sourceClassroom && Array.isArray(sourceClassroom.students)) {
         const students = sourceClassroom.students;
         if (students.length > 0) {
-          await tx.student.createMany({
-            data: students.map(s => ({
-              userId: user.id,
-              classroomId: newClassroom.id,
-              name: s.name,
-              studentCode: s.studentCode,
-              gradeLevel: s.gradeLevel,
-              branch: s.branch,
-              email: s.email,
-              avatar: s.avatar,
-              // midtermScore, finalScore, affectiveScore reset to defaults
-            })),
-          });
+          childOps.push(
+            tx.student.createMany({
+              data: students.map(s => ({
+                userId: user.id,
+                classroomId: newClassroom.id,
+                name: s.name,
+                studentCode: s.studentCode,
+                gradeLevel: s.gradeLevel,
+                branch: s.branch,
+                email: s.email,
+                avatar: s.avatar,
+                // midtermScore, finalScore, affectiveScore reset to defaults
+              })),
+            })
+          );
           studentCount = students.length;
         }
+      }
+
+      if (childOps.length > 0) {
+        await Promise.all(childOps);
       }
 
       results.push({

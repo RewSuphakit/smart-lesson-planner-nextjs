@@ -97,24 +97,25 @@ export function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const isPublicPath = PUBLIC_PATHS.some((path) => pathname === path || pathname.startsWith(path));
+  const isPublicPath = PUBLIC_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));
   const rawToken = request.cookies.get('token')?.value;
-  const isValidToken = Boolean(rawToken && isValidJwt(rawToken));
+  const hasExpiredOrInvalidToken = Boolean(rawToken && !isValidJwt(rawToken));
+  const isValidToken = Boolean(rawToken && !hasExpiredOrInvalidToken);
 
-  // If token is present but expired, clear the cookie and redirect to login
-  if (rawToken && !isValidToken) {
+  // If user is not authenticated (missing or expired token) and tries to access protected web pages
+  if (!isValidToken && !isPublicPath && !pathname.startsWith('/api/')) {
     const response = NextResponse.redirect(new URL('/login', request.url));
-    response.cookies.set('token', '', { maxAge: 0, path: '/' });
+    if (hasExpiredOrInvalidToken) {
+      response.cookies.set('token', '', { maxAge: 0, path: '/' });
+    }
     return response;
   }
 
-  // If user is not authenticated and tries to access protected web pages
-  if (!isValidToken && !isPublicPath && !pathname.startsWith('/api/')) {
-    const loginUrl = new URL('/login', request.url);
-    return NextResponse.redirect(loginUrl);
-  }
-
   const response = NextResponse.next();
+  // Clean up dead/expired auth cookie on public routes or API routes without redirecting
+  if (hasExpiredOrInvalidToken) {
+    response.cookies.set('token', '', { maxAge: 0, path: '/' });
+  }
   // Allow Google OAuth / GSI popup postMessage communication on auth pages
   if (pathname === '/login' || pathname === '/register' || pathname.startsWith('/api/auth/')) {
     response.headers.set('Cross-Origin-Opener-Policy', 'unsafe-none');

@@ -13,8 +13,9 @@ import toast from '@/lib/toast';
 import UserAvatar from '@/components/UserAvatar';
 import ClassroomCardPicker from '@/components/ClassroomCardPicker';
 import SectionSwitcher from '@/components/SectionSwitcher';
-import { parseClassroomName } from '@/lib/classroom';
+import { parseClassroomName, matchInitialClassroomsForSemester } from '@/lib/classroom';
 import { buildStudentSectionGroups } from '@/lib/studentSections';
+import { useSemester } from '@/context/SemesterContext';
 
 interface Classroom {
   id: string | number;
@@ -124,6 +125,7 @@ export default function Affective({
   initialClassrooms?: Classroom[];
 } = {}) {
   const queryClient = useQueryClient();
+  const { activeSemester } = useSemester();
 
   const [selectedClass, setSelectedClass] = useState<string>('');
 
@@ -145,15 +147,24 @@ export default function Affective({
   const [resetStudentsToNew, setResetStudentsToNew] = useState(false);
 
   // ─── Query: ดึงข้อมูลห้องเรียน ───
-  const { data: classrooms = initialClassrooms || [], isLoading: loadingClassrooms } = useQuery<Classroom[]>({
-    queryKey: ['classrooms'],
+  const matchedInitialClassrooms = matchInitialClassroomsForSemester(initialClassrooms, activeSemester?.id);
+  const { data: classrooms = matchedInitialClassrooms || [], isLoading: loadingClassrooms } = useQuery<Classroom[]>({
+    queryKey: ['classrooms', activeSemester?.id ?? 'active'],
     queryFn: async () => {
-      const res = await api.get('/classrooms');
+      const url = activeSemester?.id ? `/classrooms?semester_id=${activeSemester.id}` : '/classrooms';
+      const res = await api.get(url);
       return res.data.data || [];
     },
-    initialData: initialClassrooms && initialClassrooms.length > 0 ? initialClassrooms : undefined,
+    initialData: matchedInitialClassrooms,
     staleTime: 5 * 60 * 1000,
   });
+
+  // Reset selectedClass when active semester changes and the previous classroom no longer exists
+  useEffect(() => {
+    if (!loadingClassrooms && selectedClass && !classrooms.some(c => String(c.id) === String(selectedClass))) {
+      setSelectedClass('');
+    }
+  }, [loadingClassrooms, classrooms, selectedClass]);
 
   // Find the selected classroom object to get the max affective weight (default: 20)
   const currentClassroom = useMemo(() => {
@@ -199,12 +210,13 @@ export default function Affective({
 
       const rawStudents = studRes.data.data || [];
       const gradesData: GradeReportStudent[] = gradesRes.data.data || [];
+      const gradesMap = new Map(gradesData.map(g => [String(g.student_id), g]));
       const existingCached = queryClient.getQueryData<Student[]>(affectiveQueryKey);
       const existingMap = new Map(existingCached?.map(s => [String(s.id), s.affective_score]) || []);
 
       return rawStudents.map((s: { id: string | number; name: string; student_code?: string; classroom_id?: string | number | null; affective_score: number | null; avatar?: string | null; grade_level?: string | null; branch?: string | null }) => {
         const sId = String(s.id);
-        const gradeInfo = gradesData.find(g => String(g.student_id) === sId);
+        const gradeInfo = gradesMap.get(sId);
         const serverScore = s.affective_score !== null && s.affective_score !== undefined
           ? Math.min(maxAffectiveWeight, Math.max(0, Number(s.affective_score)))
           : Math.max(0, maxAffectiveWeight - ((gradeInfo?.absent_count || 0) * absentDeduction + (gradeInfo?.late_count || 0) * lateDeduction));

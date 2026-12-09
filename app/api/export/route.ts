@@ -63,6 +63,15 @@ export const GET = withAuth(async (request, user) => {
       take: limit,
       skip: offset,
     });
+    // Aggregate all attendance counts in DB so affective scores remain accurate even when raw attendance rows exceed `limit`
+    queries.studentAttendanceSummary = prisma.attendance.groupBy({
+      by: ['studentId', 'classroomId', 'status'],
+      where: {
+        student: { userId: user.id },
+        status: { in: ['absent', 'late'] },
+      },
+      _count: true,
+    });
   }
 
   if (sections.has('attendance')) {
@@ -150,14 +159,19 @@ export const GET = withAuth(async (request, user) => {
     classroom?: { name: string } | null;
   }>;
 
-  const attendanceByStudent = new Map<number, typeof attendance>();
-  for (const a of attendance) {
-    let list = attendanceByStudent.get(a.studentId);
-    if (!list) {
-      list = [];
-      attendanceByStudent.set(a.studentId, list);
+  const attendanceCountsRaw = (data.studentAttendanceSummary || []) as Array<{
+    studentId: number; classroomId: number; status: string; _count: number;
+  }>;
+  const attCountsByStudentClassroom = new Map<string, { absent: number; late: number }>();
+  for (const row of attendanceCountsRaw) {
+    const key = `${row.studentId}_${row.classroomId}`;
+    let entry = attCountsByStudentClassroom.get(key);
+    if (!entry) {
+      entry = { absent: 0, late: 0 };
+      attCountsByStudentClassroom.set(key, entry);
     }
-    list.push(a);
+    if (row.status === 'absent') entry.absent += row._count;
+    else if (row.status === 'late') entry.late += row._count;
   }
 
   const students = (data.students || []) as Array<{
@@ -200,13 +214,9 @@ export const GET = withAuth(async (request, user) => {
     })) : undefined,
     students: sections.has('students') ? students.map(s => {
       const cId = s.classroomId || s.classroom?.id;
-      const studentAttendance = attendanceByStudent.get(s.id) || [];
-      let absentCount = 0, lateCount = 0;
-      for (const a of studentAttendance) {
-        if (cId && a.classroomId !== cId) continue;
-        if (a.status === 'absent') absentCount++;
-        else if (a.status === 'late') lateCount++;
-      }
+      const attCounts = cId ? attCountsByStudentClassroom.get(`${s.id}_${cId}`) : undefined;
+      const absentCount = attCounts?.absent ?? 0;
+      const lateCount = attCounts?.late ?? 0;
       const classroom = cId ? classroomMap.get(cId) : undefined;
       const weightAffective = classroom?.affectiveWeight !== null && classroom?.affectiveWeight !== undefined ? Number(classroom.affectiveWeight) : 20;
       const lateDeduction = classroom?.lateDeductionScore !== null && classroom?.lateDeductionScore !== undefined ? Number(classroom.lateDeductionScore) : 1;

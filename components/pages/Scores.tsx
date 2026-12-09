@@ -16,8 +16,9 @@ const ScoreImportModal = dynamic(() => import('@/components/ScoreImportModal'), 
 const BlueprintCalculatorModal = dynamic(() => import('@/components/BlueprintCalculatorModal'), { ssr: false });
 import ClassroomCardPicker from '@/components/ClassroomCardPicker';
 import SectionSwitcher from '@/components/SectionSwitcher';
-import { parseClassroomName } from '@/lib/classroom';
+import { parseClassroomName, matchInitialClassroomsForSemester } from '@/lib/classroom';
 import { buildStudentSectionGroups } from '@/lib/studentSections';
+import { useSemester } from '@/context/SemesterContext';
 import {
   MatrixStudentRow,
   ScoreBlueprintSettingsTab,
@@ -37,6 +38,7 @@ export default function Scores({
   initialClassrooms?: Classroom[];
 } = {}) {
   const queryClient = useQueryClient();
+  const { activeSemester } = useSemester();
 
   const [selectedClass, setSelectedClass] = useState('');
   const [activeTab, setActiveTab] = useState('entry'); // 'entry' or 'settings'
@@ -153,15 +155,25 @@ export default function Scores({
   });
 
   // ─── Query: ดึงข้อมูลห้องเรียน (shared cache) ───
-  const { data: classrooms = initialClassrooms || [], isLoading: loadingClassrooms } = useQuery<Classroom[]>({
-    queryKey: ['classrooms'],
+  const matchedInitialClassrooms = matchInitialClassroomsForSemester(initialClassrooms, activeSemester?.id);
+  const { data: classrooms = matchedInitialClassrooms || [], isLoading: loadingClassrooms } = useQuery<Classroom[]>({
+    queryKey: ['classrooms', activeSemester?.id ?? 'active'],
     queryFn: async () => {
-      const res = await api.get('/classrooms');
+      const url = activeSemester?.id ? `/classrooms?semester_id=${activeSemester.id}` : '/classrooms';
+      const res = await api.get(url);
       return res.data.data || [];
     },
-    initialData: initialClassrooms && initialClassrooms.length > 0 ? initialClassrooms : undefined,
+    initialData: matchedInitialClassrooms,
     staleTime: 5 * 60 * 1000,
   });
+
+  // Reset selectedClass when active semester changes and the previous classroom no longer exists
+  useEffect(() => {
+    if (!loadingClassrooms && selectedClass && !classrooms.some(c => String(c.id) === String(selectedClass))) {
+      setSelectedClass('');
+      setHasPendingChanges(false);
+    }
+  }, [loadingClassrooms, classrooms, selectedClass]);
 
   const classroomObj = useMemo(() => {
     return classrooms.find(c => String(c.id) === String(selectedClass));
@@ -239,15 +251,25 @@ export default function Scores({
   const calculatedWeekDates = useMemo(() => {
     if (!semesterStartDate) return {};
 
-    const start = new Date(semesterStartDate);
-    if (isNaN(start.getTime())) return {};
+    const validTeachingDays = classTeachingDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
+    const effectiveTeachingDays = validTeachingDays.length > 0 ? validTeachingDays : [2];
+
+    // Parse YYYY-MM-DD strictly in UTC so local browser timezone offsets cannot shift dates
+    const parts = semesterStartDate.split('-').map(Number);
+    const startUtc =
+      parts.length === 3 && parts.every((n) => !Number.isNaN(n))
+        ? new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]))
+        : new Date(semesterStartDate);
+    if (isNaN(startUtc.getTime())) return {};
 
     const targetWeeks = classroomObj?.total_weeks || (classroomObj?.curriculum_type === 'pvs' ? 15 : 18);
-    const getSchemaDay = (d: Date) => (d.getDay() + 6) % 7;
+    const getSchemaDay = (d: Date) => (d.getUTCDay() + 6) % 7;
 
-    const current = new Date(start);
-    while (!classTeachingDays.includes(getSchemaDay(current))) {
-      current.setDate(current.getDate() + 1);
+    const current = new Date(startUtc);
+    let guard = 0;
+    while (!effectiveTeachingDays.includes(getSchemaDay(current)) && guard < 7) {
+      current.setUTCDate(current.getUTCDate() + 1);
+      guard++;
     }
 
     const weekMap: Record<number, string> = {};
@@ -262,7 +284,7 @@ export default function Scores({
         weekMap[w] = validActualDates[w - 1];
       } else {
         const wDate = new Date(firstTeachingDay);
-        wDate.setDate(firstTeachingDay.getDate() + (w - 1) * 7);
+        wDate.setUTCDate(firstTeachingDay.getUTCDate() + (w - 1) * 7);
         weekMap[w] = wDate.toISOString().split('T')[0];
       }
     }
@@ -322,8 +344,14 @@ export default function Scores({
   }, [isPws, classroomObj]);
 
   const targetTeachingWeeks = useMemo(() => {
+    if (classroomObj?.curriculum_type === 'custom' && classroomObj?.total_weeks) {
+      return Math.max(1, Number(classroomObj.total_weeks));
+    }
+    if (classroomObj?.total_weeks && classroomObj.total_weeks > 1) {
+      return Number(classroomObj.total_weeks) - 1;
+    }
     return isPws ? 14 : 17;
-  }, [isPws]);
+  }, [classroomObj, isPws]);
 
   // Sync Class Data and Structure
   useEffect(() => {
@@ -698,6 +726,8 @@ export default function Scores({
     onSuccess: () => {
       toast.success('บันทึกโครงสร้างคะแนนเรียบร้อย');
       setStructureSavedInDB(true);
+      queryClient.invalidateQueries({ queryKey: ['grades', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       refetchMatrix();
     },
     onError: () => {
@@ -780,6 +810,8 @@ export default function Scores({
       setLastSavedTime(now);
       toast.success('บันทึกคะแนนรวมเรียบร้อยแล้ว');
       queryClient.invalidateQueries({ queryKey: ['grades'] });
+      queryClient.invalidateQueries({ queryKey: ['affective-students', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       refetchMatrix();
     },
     onError: () => {
@@ -809,6 +841,8 @@ export default function Scores({
       setLastSavedTime(now);
       toast.success('บันทึกคะแนนเรียบร้อย');
       queryClient.invalidateQueries({ queryKey: ['grades'] });
+      queryClient.invalidateQueries({ queryKey: ['affective-students', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       refetchMatrix();
     },
     onError: () => {
@@ -1559,10 +1593,18 @@ export default function Scores({
                   const currentWeight = Number(classroomObj?.midterm_weight ?? 0);
                   if (midExam && currentWeight === 0) {
                     api.put(`/classrooms/${selectedClass}`, { midterm_weight: 15 })
-                      .then(() => queryClient.invalidateQueries({ queryKey: ['classrooms'] }));
+                      .then(() => {
+                        queryClient.invalidateQueries({ queryKey: ['classrooms'] });
+                        queryClient.invalidateQueries({ queryKey: ['grades', selectedClass] });
+                      })
+                      .catch((err) => console.error('Failed to update midterm_weight:', err));
                   } else if (!midExam && currentWeight > 0) {
                     api.put(`/classrooms/${selectedClass}`, { midterm_weight: 0 })
-                      .then(() => queryClient.invalidateQueries({ queryKey: ['classrooms'] }));
+                      .then(() => {
+                        queryClient.invalidateQueries({ queryKey: ['classrooms'] });
+                        queryClient.invalidateQueries({ queryKey: ['grades', selectedClass] });
+                      })
+                      .catch((err) => console.error('Failed to update midterm_weight:', err));
                   }
                 }
               }}
@@ -1602,6 +1644,9 @@ export default function Scores({
                   })),
                 });
                 toast.success(`นำเข้าคะแนนสำเร็จ ${importedScores.length} รายการ`);
+                queryClient.invalidateQueries({ queryKey: ['grades'] });
+                queryClient.invalidateQueries({ queryKey: ['affective-students', selectedClass] });
+                queryClient.invalidateQueries({ queryKey: ['dashboard'] });
                 refetchMatrix();
               }}
               onImportBlueprint={(newStructs) => {

@@ -26,6 +26,9 @@ export const GET = withAuth(async (request, user) => {
   }
 
   const numericClassroomId = Number(classroomId);
+  if (!Number.isInteger(numericClassroomId) || numericClassroomId <= 0) {
+    return NextResponse.json({ message: 'Invalid classroom_id' }, { status: 400 });
+  }
 
   // Verify classroom ownership
   const classroom = await prisma.classroom.findFirst({
@@ -63,10 +66,6 @@ export const GET = withAuth(async (request, user) => {
               classroomId: true,
               lessonNumber: true,
               lessonName: true,
-              assignmentTitle: true,
-              assignmentDesc: true,
-              dueDate: true,
-              isPublished: true,
               maxAssignmentScore: true,
               maxPostTestScore: true,
               hours: true,
@@ -84,9 +83,6 @@ export const GET = withAuth(async (request, user) => {
               lessonNumber: true,
               assignmentScore: true,
               postTestScore: true,
-              submissionStatus: true,
-              submittedAt: true,
-              submissionNote: true,
               createdAt: true,
               updatedAt: true,
             },
@@ -125,8 +121,12 @@ export const GET = withAuth(async (request, user) => {
 
   // Get student scores for a specific lesson
   if (lessonNumber) {
+    const numericLesson = Number(lessonNumber);
+    if (!Number.isInteger(numericLesson) || numericLesson < 1) {
+      return NextResponse.json({ message: 'Invalid lesson_number' }, { status: 400 });
+    }
     const scores = await prisma.studentScore.findMany({
-      where: { classroomId: numericClassroomId, lessonNumber: Number(lessonNumber) },
+      where: { classroomId: numericClassroomId, lessonNumber: numericLesson },
     });
     return NextResponse.json({ data: scores.map(formatScoreResponse) });
   }
@@ -143,8 +143,8 @@ export const POST = withAuth(async (request, user) => {
   const body = await request.json();
 
   const classroomId = Number(body.classroom_id || searchParams.get('classroom_id'));
-  if (!classroomId) {
-    return NextResponse.json({ message: 'classroom_id required' }, { status: 400 });
+  if (!Number.isInteger(classroomId) || classroomId <= 0) {
+    return NextResponse.json({ message: 'Invalid classroom_id' }, { status: 400 });
   }
 
   // Verify classroom ownership
@@ -221,8 +221,8 @@ export const POST = withAuth(async (request, user) => {
     }
     invalidateCache(userCacheKey(user.id, 'scores:structure', classroomId));
     invalidateCache(userCacheKey(user.id, 'scores:matrix', classroomId));
-    invalidateCache(userCacheKey(user.id, 'assignments', classroomId));
     invalidateCache(userCacheKey(user.id, 'grades:report', classroomId));
+    invalidateCache(userCacheKey(user.id, 'dashboard'));
     return NextResponse.json({ message: 'Structure saved successfully' });
   }
 
@@ -259,57 +259,32 @@ export const POST = withAuth(async (request, user) => {
         lessonNumber: lessonNum,
         studentId: { in: Array.from(sanitizedMap.keys()) },
       },
-      select: {
-        id: true,
-        studentId: true,
-        assignmentScore: true,
-        postTestScore: true,
-        submissionStatus: true,
-        submittedAt: true,
-      },
+      select: { id: true, studentId: true, assignmentScore: true, postTestScore: true },
     });
 
     const existingMap = new Map<
       number,
-      {
-        id: number;
-        assignmentScore: number | null;
-        postTestScore: number | null;
-        submissionStatus: 'missing' | 'submitted' | 'late' | 'excused';
-        submittedAt: Date | null;
-      }
+      { id: number; assignmentScore: number | null; postTestScore: number | null }
     >();
     for (const es of existingScores) {
       existingMap.set(es.studentId, {
         id: es.id,
         assignmentScore: es.assignmentScore !== null ? Number(es.assignmentScore) : null,
         postTestScore: es.postTestScore !== null ? Number(es.postTestScore) : null,
-        submissionStatus: es.submissionStatus,
-        submittedAt: es.submittedAt,
       });
     }
 
-    const updates: Array<{
-      id: number;
-      assignmentScore?: number | null;
-      postTestScore?: number | null;
-      submissionStatus?: 'missing' | 'submitted' | 'late' | 'excused';
-      submittedAt?: Date | null;
-    }> = [];
+    const updates: Array<{ id: number; assignmentScore?: number | null; postTestScore?: number | null }> = [];
     const creates: Array<{
       studentId: number;
       classroomId: number;
       lessonNumber: number;
       assignmentScore: number | null;
       postTestScore: number | null;
-      submissionStatus: 'missing' | 'submitted' | 'late' | 'excused';
-      submittedAt: Date | null;
     }> = [];
-    const now = new Date();
 
     for (const [studentId, data] of sanitizedMap.entries()) {
       const existing = existingMap.get(studentId);
-      const hasPositiveAssign = data.assignVal !== undefined && data.assignVal !== null && data.assignVal > 0;
       if (existing) {
         let hasDiff = false;
         const updateData: (typeof updates)[number] = {
@@ -318,10 +293,6 @@ export const POST = withAuth(async (request, user) => {
         if (data.assignVal !== undefined && data.assignVal !== existing.assignmentScore) {
           updateData.assignmentScore = data.assignVal;
           hasDiff = true;
-          if (hasPositiveAssign && existing.submissionStatus === 'missing') {
-            updateData.submissionStatus = 'submitted';
-            updateData.submittedAt = existing.submittedAt ?? now;
-          }
         }
         if (data.postVal !== undefined && data.postVal !== existing.postTestScore) {
           updateData.postTestScore = data.postVal;
@@ -337,39 +308,42 @@ export const POST = withAuth(async (request, user) => {
           lessonNumber: lessonNum,
           assignmentScore: data.assignVal ?? null,
           postTestScore: data.postVal ?? null,
-          submissionStatus: hasPositiveAssign ? 'submitted' : 'missing',
-          submittedAt: hasPositiveAssign ? now : null,
         });
       }
     }
 
     if (creates.length > 0 || updates.length > 0) {
-      await prisma.$transaction(async (tx) => {
-        if (creates.length > 0) {
-          await tx.studentScore.createMany({
-            data: creates,
-            skipDuplicates: true,
-          });
+      await prisma.$transaction(
+        async (tx) => {
+          if (creates.length > 0) {
+            await tx.studentScore.createMany({
+              data: creates,
+              skipDuplicates: true,
+            });
+          }
+          const BATCH_SIZE = 25;
+          for (let i = 0; i < updates.length; i += BATCH_SIZE) {
+            const batch = updates.slice(i, i + BATCH_SIZE);
+            await Promise.all(
+              batch.map((upd) => {
+                const { id, ...updateData } = upd;
+                return tx.studentScore.update({
+                  where: { id },
+                  data: updateData,
+                });
+              })
+            );
+          }
+        },
+        {
+          maxWait: 10000,
+          timeout: 30000,
         }
-        const BATCH_SIZE = 25;
-        for (let i = 0; i < updates.length; i += BATCH_SIZE) {
-          const batch = updates.slice(i, i + BATCH_SIZE);
-          await Promise.all(
-            batch.map((upd) => {
-              const { id, ...updateData } = upd;
-              return tx.studentScore.update({
-                where: { id },
-                data: updateData,
-              });
-            })
-          );
-        }
-      });
+      );
     }
 
     // Prefixes must match the cached keys: `scores:matrix:{cid}` and `grades:report:{cid}`
     invalidateCache(userCacheKey(user.id, 'scores:matrix', classroomId));
-    invalidateCache(userCacheKey(user.id, 'assignments', classroomId));
     invalidateCache(userCacheKey(user.id, 'grades:report', classroomId));
     invalidateCache(userCacheKey(user.id, 'dashboard'));
 
@@ -436,52 +410,29 @@ export const POST = withAuth(async (request, user) => {
         lessonNumber: true,
         assignmentScore: true,
         postTestScore: true,
-        submissionStatus: true,
-        submittedAt: true,
       },
     });
 
-    const existingMap = new Map<
-      string,
-      {
-        id: number;
-        assignmentScore: number | null;
-        postTestScore: number | null;
-        submissionStatus: 'missing' | 'submitted' | 'late' | 'excused';
-        submittedAt: Date | null;
-      }
-    >();
+    const existingMap = new Map<string, { id: number; assignmentScore: number | null; postTestScore: number | null }>();
     for (const es of existingScores) {
       existingMap.set(`${es.studentId}_${es.lessonNumber}`, {
         id: es.id,
         assignmentScore: es.assignmentScore !== null ? Number(es.assignmentScore) : null,
         postTestScore: es.postTestScore !== null ? Number(es.postTestScore) : null,
-        submissionStatus: es.submissionStatus,
-        submittedAt: es.submittedAt,
       });
     }
 
-    const updates: Array<{
-      id: number;
-      assignmentScore?: number | null;
-      postTestScore?: number | null;
-      submissionStatus?: 'missing' | 'submitted' | 'late' | 'excused';
-      submittedAt?: Date | null;
-    }> = [];
+    const updates: Array<{ id: number; assignmentScore?: number | null; postTestScore?: number | null }> = [];
     const creates: Array<{
       studentId: number;
       classroomId: number;
       lessonNumber: number;
       assignmentScore: number | null;
       postTestScore: number | null;
-      submissionStatus: 'missing' | 'submitted' | 'late' | 'excused';
-      submittedAt: Date | null;
     }> = [];
-    const nowBulk = new Date();
 
     for (const [key, item] of sanitizedMap.entries()) {
       const existing = existingMap.get(key);
-      const hasPositiveAssign = item.assignmentScore !== undefined && item.assignmentScore !== null && item.assignmentScore > 0;
       if (existing) {
         // Compare with existing score to avoid redundant updates for unchanged cells
         let hasDiff = false;
@@ -493,10 +444,6 @@ export const POST = withAuth(async (request, user) => {
           if (currentVal !== newVal) {
             updateData.assignmentScore = newVal;
             hasDiff = true;
-            if (hasPositiveAssign && existing.submissionStatus === 'missing') {
-              updateData.submissionStatus = 'submitted';
-              updateData.submittedAt = existing.submittedAt ?? nowBulk;
-            }
           }
         }
         if (item.postTestScore !== undefined) {
@@ -518,8 +465,6 @@ export const POST = withAuth(async (request, user) => {
           lessonNumber: item.lessonNumber,
           assignmentScore: item.assignmentScore ?? null,
           postTestScore: item.postTestScore ?? null,
-          submissionStatus: hasPositiveAssign ? 'submitted' : 'missing',
-          submittedAt: hasPositiveAssign ? nowBulk : null,
         });
       }
     }
@@ -559,7 +504,6 @@ export const POST = withAuth(async (request, user) => {
     }
 
     invalidateCache(userCacheKey(user.id, 'scores:matrix', classroomId));
-    invalidateCache(userCacheKey(user.id, 'assignments', classroomId));
     invalidateCache(userCacheKey(user.id, 'grades:report', classroomId));
     invalidateCache(userCacheKey(user.id, 'dashboard'));
 

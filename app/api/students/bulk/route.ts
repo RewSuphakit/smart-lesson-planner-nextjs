@@ -7,7 +7,8 @@ import { persistAvatarDataUri } from '@/lib/avatarStorage';
 
 export const POST = withAuth(async (request, user) => {
 
-  const { students } = await request.json();
+  const body = await request.json().catch(() => null);
+  const students = body?.students;
 
   if (!students || !Array.isArray(students) || students.length === 0) {
     return NextResponse.json({ message: 'No students provided' }, { status: 400 });
@@ -72,6 +73,7 @@ export const POST = withAuth(async (request, user) => {
   invalidateCache(userCacheKey(user.id, 'grades'));
   invalidateCache(userCacheKey(user.id, 'scores'));
   invalidateCache(userCacheKey(user.id, 'dashboard'));
+  invalidateCache(userCacheKey(user.id, 'attendance'));
 
   return NextResponse.json({
     message: `นำเข้านักเรียนสำเร็จ ${result.count} คน`,

@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/services/api';
 import { useSemester } from '@/context/SemesterContext';
+import { matchInitialClassroomsForSemester } from '@/lib/classroom';
 import { UploadCloud, Table } from 'lucide-react';
 import toast from '@/lib/toast';
 import {
@@ -23,6 +24,7 @@ import {
 export interface ScheduleClassroomOption {
   id: string | number;
   name: string;
+  semester_id?: number | null;
   semester_start_date?: string | null;
   semester_end_date?: string | null;
   total_weeks?: number;
@@ -97,14 +99,15 @@ export default function Schedule({
   }, []);
 
   // ─── Query: ดึงข้อมูลห้องเรียน ───
-  const { data: classroomsList = initialClassrooms || [] } = useQuery<ScheduleClassroomOption[]>({
+  const matchedInitialClassrooms = matchInitialClassroomsForSemester(initialClassrooms, activeSemester?.id);
+  const { data: classroomsList = matchedInitialClassrooms || [] } = useQuery<ScheduleClassroomOption[]>({
     queryKey: ['classrooms', activeSemester?.id ?? 'active'],
     queryFn: async () => {
       const url = activeSemester?.id ? `/classrooms?semester_id=${activeSemester.id}` : '/classrooms';
       const res = await api.get(url);
       return res.data.data || [];
     },
-    initialData: initialClassrooms && initialClassrooms.length > 0 ? initialClassrooms : undefined,
+    initialData: matchedInitialClassrooms,
     staleTime: 5 * 60 * 1000,
   });
 

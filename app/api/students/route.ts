@@ -6,7 +6,7 @@ import { invalidateCache, userCacheKey, getOrSetCache } from '@/lib/cache';
 import { formatStudentListItem } from '@/lib/formatters';
 import { sanitizeExamScore, sanitizeFinalExamPayload } from '@/lib/sanitize';
 import { normalizeGradeLevel, normalizeBranchDisplay } from '@/lib/studentSections';
-import { persistAvatarDataUri, resolveStudentAvatarUrl } from '@/lib/avatarStorage';
+import { persistAvatarDataUri, removeAvatarFileIfLocal, resolveStudentAvatarUrl } from '@/lib/avatarStorage';
 
 export const GET = withAuth(async (request, user) => {
   const { searchParams } = new URL(request.url);
@@ -17,7 +17,13 @@ export const GET = withAuth(async (request, user) => {
 
   const where: Record<string, unknown> = { userId: user.id };
   const andConditions: Array<Record<string, unknown>> = [];
-  if (classroomId) where.classroomId = Number(classroomId);
+  if (classroomId) {
+    const numericClassroomId = Number(classroomId);
+    if (!Number.isInteger(numericClassroomId) || numericClassroomId <= 0) {
+      return NextResponse.json({ message: 'Invalid classroom_id' }, { status: 400 });
+    }
+    where.classroomId = numericClassroomId;
+  }
   if (branch) {
     if (branch === '__NONE__') {
       andConditions.push({ OR: [{ branch: null }, { branch: '' }] });
@@ -209,6 +215,7 @@ export const POST = withAuth(async (request, user) => {
     invalidateCache(userCacheKey(user.id, 'dashboard'));
     invalidateCache(userCacheKey(user.id, 'grades'));
     invalidateCache(userCacheKey(user.id, 'scores'));
+    invalidateCache(userCacheKey(user.id, 'attendance'));
     return NextResponse.json({ message: `Created ${result.count} students` }, { status: 201 });
   }
 
@@ -251,6 +258,7 @@ export const POST = withAuth(async (request, user) => {
   invalidateCache(userCacheKey(user.id, 'dashboard'));
   invalidateCache(userCacheKey(user.id, 'grades'));
   invalidateCache(userCacheKey(user.id, 'scores'));
+  invalidateCache(userCacheKey(user.id, 'attendance'));
 
   return NextResponse.json(
     {
@@ -312,6 +320,7 @@ export const PATCH = withAuth(async (request, user) => {
     invalidateCache(userCacheKey(user.id, 'grades'));
     invalidateCache(userCacheKey(user.id, 'scores'));
     invalidateCache(userCacheKey(user.id, 'dashboard'));
+    invalidateCache(userCacheKey(user.id, 'attendance'));
     return NextResponse.json({
       message: `อัปเดตข้อมูลนักเรียนสำเร็จ ${result.count} คน`,
       count: result.count,
@@ -338,6 +347,9 @@ export const PATCH = withAuth(async (request, user) => {
         finalScore: true,
         examStatus: true,
         affectiveScore: true,
+        classroom: {
+          select: { midtermMaxScore: true, finalMaxScore: true },
+        },
       },
     });
     const ownedMap = new Map(ownedStudents.map(s => [s.id, s]));
@@ -348,16 +360,29 @@ export const PATCH = withAuth(async (request, user) => {
       const existing = ownedMap.get(studentId);
       if (!existing) continue;
 
+      const maxMidterm =
+        existing.classroom?.midtermMaxScore !== null &&
+        existing.classroom?.midtermMaxScore !== undefined &&
+        Number(existing.classroom.midtermMaxScore) > 0
+          ? Number(existing.classroom.midtermMaxScore)
+          : 100;
+      const maxFinal =
+        existing.classroom?.finalMaxScore !== null &&
+        existing.classroom?.finalMaxScore !== undefined &&
+        Number(existing.classroom.finalMaxScore) > 0
+          ? Number(existing.classroom.finalMaxScore)
+          : 100;
+
       const dataToUpdate: Record<string, unknown> = {};
       if (score.midterm_score !== undefined) {
-        const nextMidterm = sanitizeExamScore(score.midterm_score, false);
+        const nextMidterm = sanitizeExamScore(score.midterm_score, false, maxMidterm);
         const curMidterm = existing.midtermScore !== null ? Number(existing.midtermScore) : null;
         if (nextMidterm !== curMidterm) {
           dataToUpdate.midtermScore = nextMidterm;
         }
       }
       if (score.final_score !== undefined || score.exam_status !== undefined) {
-        const { finalScore, examStatus } = sanitizeFinalExamPayload(score.final_score, score.exam_status);
+        const { finalScore, examStatus } = sanitizeFinalExamPayload(score.final_score, score.exam_status, maxFinal);
         const curFinal = existing.finalScore !== null ? Number(existing.finalScore) : null;
         if (finalScore !== curFinal) {
           dataToUpdate.finalScore = finalScore;
@@ -403,16 +428,39 @@ export const DELETE = withAuth(async (request, user) => {
   const idsParam = searchParams.get('ids');
   const all = searchParams.get('all');
 
+  const cleanupUnsharedAvatars = async (avatarPaths: Array<string | null>) => {
+    const localPaths = Array.from(
+      new Set(avatarPaths.filter((a): a is string => Boolean(a && a.startsWith('/uploads/avatars/'))))
+    );
+    if (localPaths.length === 0) return;
+    const stillReferenced = await prisma.student.findMany({
+      where: { avatar: { in: localPaths } },
+      select: { avatar: true },
+    });
+    const inUse = new Set(stillReferenced.map((s) => s.avatar));
+    for (const p of localPaths) {
+      if (!inUse.has(p)) {
+        removeAvatarFileIfLocal(p);
+      }
+    }
+  };
+
   // Case 1: Delete all students of this user (explicit all=true)
   if (all === 'true') {
+    const avatarsToCheck = await prisma.student.findMany({
+      where: { userId: user.id, avatar: { startsWith: '/uploads/avatars/' } },
+      select: { avatar: true },
+    });
     const result = await prisma.student.deleteMany({
       where: { userId: user.id },
     });
+    await cleanupUnsharedAvatars(avatarsToCheck.map((s) => s.avatar));
     invalidateCache(userCacheKey(user.id, 'students'));
     invalidateCache(userCacheKey(user.id, 'classrooms'));
     invalidateCache(userCacheKey(user.id, 'dashboard'));
     invalidateCache(userCacheKey(user.id, 'grades'));
     invalidateCache(userCacheKey(user.id, 'scores'));
+    invalidateCache(userCacheKey(user.id, 'attendance'));
     return NextResponse.json({
       message: `ลบนักเรียนทั้งหมดสำเร็จ ${result.count} คน`,
       count: result.count,
@@ -425,17 +473,23 @@ export const DELETE = withAuth(async (request, user) => {
     if (ids.length === 0) {
       return NextResponse.json({ message: 'กรุณาระบุรหัสนักเรียนที่ต้องการลบ' }, { status: 400 });
     }
+    const avatarsToCheck = await prisma.student.findMany({
+      where: { id: { in: ids }, userId: user.id, avatar: { startsWith: '/uploads/avatars/' } },
+      select: { avatar: true },
+    });
     const result = await prisma.student.deleteMany({
       where: {
         id: { in: ids },
         userId: user.id,
       },
     });
+    await cleanupUnsharedAvatars(avatarsToCheck.map((s) => s.avatar));
     invalidateCache(userCacheKey(user.id, 'students'));
     invalidateCache(userCacheKey(user.id, 'classrooms'));
     invalidateCache(userCacheKey(user.id, 'dashboard'));
     invalidateCache(userCacheKey(user.id, 'grades'));
     invalidateCache(userCacheKey(user.id, 'scores'));
+    invalidateCache(userCacheKey(user.id, 'attendance'));
     return NextResponse.json({
       message: `ลบนักเรียนสำเร็จ ${result.count} คน`,
       count: result.count,
@@ -455,17 +509,23 @@ export const DELETE = withAuth(async (request, user) => {
       return NextResponse.json({ message: 'ไม่พบห้องเรียนหรือไม่มีสิทธิ์เข้าถึง' }, { status: 404 });
     }
 
+    const avatarsToCheck = await prisma.student.findMany({
+      where: { userId: user.id, classroomId: cid, avatar: { startsWith: '/uploads/avatars/' } },
+      select: { avatar: true },
+    });
     const result = await prisma.student.deleteMany({
       where: {
         userId: user.id,
         classroomId: cid,
       },
     });
+    await cleanupUnsharedAvatars(avatarsToCheck.map((s) => s.avatar));
     invalidateCache(userCacheKey(user.id, 'students'));
     invalidateCache(userCacheKey(user.id, 'classrooms'));
     invalidateCache(userCacheKey(user.id, 'dashboard'));
     invalidateCache(userCacheKey(user.id, 'grades'));
     invalidateCache(userCacheKey(user.id, 'scores'));
+    invalidateCache(userCacheKey(user.id, 'attendance'));
     return NextResponse.json({
       message: `ลบนักเรียนในห้องเรียนสำเร็จ ${result.count} คน`,
       count: result.count,

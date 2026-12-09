@@ -50,8 +50,10 @@ describe('sanitizeExamScore', () => {
     expect(sanitizeExamScore(5000, true)).toBe(999.99);
   });
 
-  it('passes through valid scores', () => {
+  it('passes through valid scores and clamps to custom maxScore when provided', () => {
     expect(sanitizeExamScore('45.5')).toBe(45.5);
+    expect(sanitizeExamScore(45, false, 30)).toBe(30);
+    expect(sanitizeExamScore('25', false, 30)).toBe(25);
   });
 });
 

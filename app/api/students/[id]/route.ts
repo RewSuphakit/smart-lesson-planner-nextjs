@@ -175,6 +175,7 @@ export const PUT = withAuth<{ id: string }>(async (request, user, { params }) =>
   invalidateCache(userCacheKey(user.id, 'scores'));
   invalidateCache(userCacheKey(user.id, 'classrooms'));
   invalidateCache(userCacheKey(user.id, 'dashboard'));
+  invalidateCache(userCacheKey(user.id, 'attendance'));
   return NextResponse.json({ message: 'Student updated' });
 }, 'Failed to update student');
 
@@ -192,10 +193,19 @@ export const DELETE = withAuth<{ id: string }>(async (request, user, { params })
   if (!student) return NextResponse.json({ message: 'ไม่พบข้อมูลนักเรียนหรือไม่มีสิทธิ์เข้าถึง' }, { status: 404 });
 
   await prisma.student.delete({ where: { id: numericId } });
+  if (student.avatar && student.avatar.startsWith('/uploads/avatars/')) {
+    const otherRefs = await prisma.student.count({
+      where: { avatar: student.avatar },
+    });
+    if (otherRefs === 0) {
+      removeAvatarFileIfLocal(student.avatar);
+    }
+  }
   invalidateCache(userCacheKey(user.id, 'students'));
   invalidateCache(userCacheKey(user.id, 'grades'));
   invalidateCache(userCacheKey(user.id, 'scores'));
   invalidateCache(userCacheKey(user.id, 'classrooms'));
   invalidateCache(userCacheKey(user.id, 'dashboard'));
+  invalidateCache(userCacheKey(user.id, 'attendance'));
   return NextResponse.json({ message: 'ลบนักเรียนเรียบร้อยแล้ว' });
 }, 'เกิดข้อผิดพลาดในการลบนักเรียน');

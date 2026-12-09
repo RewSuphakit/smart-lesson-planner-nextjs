@@ -7,6 +7,7 @@ import api from '@/services/api';
 import { Plus, Edit, Trash2, X, Loader2, Search, Calendar, ChevronDown, Users, Layers, Eye, EyeOff, Lock, Link2, ExternalLink } from 'lucide-react';
 import toast from '@/lib/toast';
 import { useSemester } from '@/context/SemesterContext';
+import { matchInitialClassroomsForSemester } from '@/lib/classroom';
 import { ANIMAL_AVATARS as animalAvatars } from '@/components/UserAvatar';
 
 export interface Classroom {
@@ -316,11 +317,14 @@ export default function Classrooms({
   const [showAttendanceSettings, setShowAttendanceSettings] = useState(false);
 
   // ─── Query: ดึงข้อมูลห้องเรียน ───
+  const classroomsQueryKey = ['classrooms', activeSemester?.id ?? 'active'] as const;
+  const matchedInitialClassrooms = matchInitialClassroomsForSemester(initialClassrooms, activeSemester?.id);
   const { data: classrooms = [], isLoading } = useQuery<Classroom[]>({
-    initialData: initialClassrooms && initialClassrooms.length > 0 ? initialClassrooms : undefined,
-    queryKey: ['classrooms'],
+    initialData: matchedInitialClassrooms,
+    queryKey: classroomsQueryKey,
     queryFn: async () => {
-      const res = await api.get('/classrooms');
+      const url = activeSemester?.id ? `/classrooms?semester_id=${activeSemester.id}` : '/classrooms';
+      const res = await api.get(url);
       return res.data.data || [];
     },
   });
@@ -501,9 +505,9 @@ export default function Classrooms({
     mutationFn: ({ id, enabled }: { id: string | number; enabled: boolean }) =>
       api.put('/classrooms/' + id, { is_portal_enabled: enabled }),
     onMutate: async ({ id, enabled }) => {
-      await queryClient.cancelQueries({ queryKey: ['classrooms'] });
-      const previous = queryClient.getQueryData<Classroom[]>(['classrooms']);
-      queryClient.setQueryData<Classroom[]>(['classrooms'], (old = []) =>
+      await queryClient.cancelQueries({ queryKey: classroomsQueryKey });
+      const previous = queryClient.getQueryData<Classroom[]>(classroomsQueryKey);
+      queryClient.setQueryData<Classroom[]>(classroomsQueryKey, (old = []) =>
         old.map(c => (String(c.id) === String(id) ? { ...c, is_portal_enabled: enabled } : c))
       );
       return { previous };
@@ -517,7 +521,7 @@ export default function Classrooms({
     },
     onError: (_err, _vars, context) => {
       if (context?.previous) {
-        queryClient.setQueryData(['classrooms'], context.previous);
+        queryClient.setQueryData(classroomsQueryKey, context.previous);
       }
       toast.error('เปลี่ยนสถานะการเข้าดูไม่สำเร็จ');
     },

@@ -41,3 +41,20 @@ export function parseClassroomName(fullName: string): ParsedClassroomName {
     curriculumType: isPvs ? 'pvs' : isPvch ? 'pvch' : 'other',
   };
 }
+
+/**
+ * Returns `initialClassrooms` only when non-empty and its entries belong to `activeSemesterId`,
+ * preventing stale SSR/Router-Cache classroom lists from seeding another semester's query cache.
+ */
+export function matchInitialClassroomsForSemester<T extends object>(
+  initialClassrooms: T[] | undefined,
+  activeSemesterId: number | null | undefined
+): T[] | undefined {
+  if (!initialClassrooms || initialClassrooms.length === 0) return undefined;
+  if (!activeSemesterId) return initialClassrooms;
+  const matchesSemester = initialClassrooms.some((c) => {
+    const semId = (c as { semester_id?: number | null }).semester_id;
+    return semId === undefined || semId === activeSemesterId;
+  });
+  return matchesSemester ? initialClassrooms : undefined;
+}

@@ -53,7 +53,7 @@ export const GET = withAuth(async (request, user) => {
     // Parallel fetch: classrooms, weekly schedules, and concrete schedules in single round-trip
     const [classrooms, weeklySchedules, concreteSchedules] = await Promise.all([
       prisma.classroom.findMany({
-        where: { userId: user.id },
+        where: { userId: user.id, ...(activeSemesterId ? { semesterId: activeSemesterId } : {}) },
         select: {
           id: true,
           name: true,

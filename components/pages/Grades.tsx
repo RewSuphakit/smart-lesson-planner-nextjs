@@ -19,8 +19,9 @@ import {
 } from '@/lib/gradeCalculator';
 import ClassroomCardPicker from '@/components/ClassroomCardPicker';
 import SectionSwitcher from '@/components/SectionSwitcher';
-import { parseClassroomName } from '@/lib/classroom';
+import { parseClassroomName, matchInitialClassroomsForSemester } from '@/lib/classroom';
 import { buildStudentSectionGroups } from '@/lib/studentSections';
+import { useSemester } from '@/context/SemesterContext';
 const GradesSettingsDrawer = dynamic(() => import('@/components/GradesSettingsDrawer'), { ssr: false });
 import GradesAnalyticsHeader from '@/components/GradesAnalyticsHeader';
 const GradePdfModal = dynamic(() => import('@/components/GradePdfModal'), { ssr: false });
@@ -46,6 +47,7 @@ export default function Grades({
   initialClassrooms?: Classroom[];
 } = {}) {
   const queryClient = useQueryClient();
+  const { activeSemester } = useSemester();
 
   const [selectedClass, setSelectedClass] = useState<string>('');
   const [report, setReport] = useState<ReportStudent[]>([]);
@@ -86,15 +88,24 @@ export default function Grades({
   const activeNameStyle = useMemo<React.CSSProperties>(() => ({ minWidth: '180px' }), []);
 
   // ─── Query: ดึงข้อมูลห้องเรียน ───
-  const { data: classrooms = initialClassrooms || EMPTY_CLASSROOMS, isLoading: loadingClassrooms } = useQuery<Classroom[]>({
-    queryKey: ['classrooms'],
+  const matchedInitialClassrooms = matchInitialClassroomsForSemester(initialClassrooms, activeSemester?.id);
+  const { data: classrooms = matchedInitialClassrooms || EMPTY_CLASSROOMS, isLoading: loadingClassrooms } = useQuery<Classroom[]>({
+    queryKey: ['classrooms', activeSemester?.id ?? 'active'],
     queryFn: async () => {
-      const res = await api.get('/classrooms');
+      const url = activeSemester?.id ? `/classrooms?semester_id=${activeSemester.id}` : '/classrooms';
+      const res = await api.get(url);
       return res.data.data || [];
     },
-    initialData: initialClassrooms && initialClassrooms.length > 0 ? initialClassrooms : undefined,
+    initialData: matchedInitialClassrooms,
     staleTime: 5 * 60 * 1000,
   });
+
+  // Reset selectedClass when active semester changes and the previous classroom no longer exists
+  useEffect(() => {
+    if (!loadingClassrooms && selectedClass && !classrooms.some(c => String(c.id) === String(selectedClass))) {
+      setSelectedClass('');
+    }
+  }, [loadingClassrooms, classrooms, selectedClass]);
 
   const classroomObj = useMemo(() => {
     return classrooms.find(c => String(c.id) === String(selectedClass)) || null;
@@ -437,6 +448,7 @@ export default function Grades({
       queryClient.invalidateQueries({ queryKey: ['grades', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['affective-students', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['students'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
     onError: () => {
       toast.error('บันทึกคะแนนสอบไม่สำเร็จ');
@@ -640,6 +652,7 @@ export default function Grades({
       queryClient.invalidateQueries({ queryKey: ['grades', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['affective-students', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['students'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
     onError: () => {
       toast.error('บันทึกการตั้งค่าไม่สำเร็จ');

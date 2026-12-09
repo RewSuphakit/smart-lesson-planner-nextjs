@@ -19,6 +19,8 @@ const AttendanceImportModal = dynamic(() => import('@/components/AttendanceImpor
 
 import { getThaiHolidays, checkThaiHoliday, HolidayInfo } from '@/lib/thaiHolidays';
 import { buildStudentSectionGroups } from '@/lib/studentSections';
+import { useSemester } from '@/context/SemesterContext';
+import { matchInitialClassroomsForSemester } from '@/lib/classroom';
 import UserAvatar from '@/components/UserAvatar';
 import OfflineBanner from '@/components/OfflineBanner';
 import {
@@ -65,6 +67,7 @@ export default function Attendance({
   initialClassrooms?: Classroom[];
 } = {}) {
   const queryClient = useQueryClient();
+  const { activeSemester } = useSemester();
 
   const [selectedClass, setSelectedClass] = useState<string>(() => {
     if (typeof window !== 'undefined') {
@@ -173,15 +176,24 @@ export default function Attendance({
   const cellPopoverRef = useRef<HTMLDivElement>(null);
 
   // ─── Query: ดึงข้อมูลห้องเรียน (shared cache) ───
-  const { data: classrooms = initialClassrooms || [], isLoading: loadingClassrooms } = useQuery<Classroom[]>({
-    queryKey: ['classrooms'],
+  const matchedInitialClassrooms = matchInitialClassroomsForSemester(initialClassrooms, activeSemester?.id);
+  const { data: classrooms = matchedInitialClassrooms || [], isLoading: loadingClassrooms } = useQuery<Classroom[]>({
+    queryKey: ['classrooms', activeSemester?.id ?? 'active'],
     queryFn: async () => {
-      const res = await api.get('/classrooms');
+      const url = activeSemester?.id ? `/classrooms?semester_id=${activeSemester.id}` : '/classrooms';
+      const res = await api.get(url);
       return res.data.data || [];
     },
-    initialData: initialClassrooms && initialClassrooms.length > 0 ? initialClassrooms : undefined,
+    initialData: matchedInitialClassrooms,
     staleTime: 5 * 60 * 1000,
   });
+
+  // Reset selectedClass when active semester changes and the previous classroom no longer exists
+  useEffect(() => {
+    if (!loadingClassrooms && selectedClass && !classrooms.some(c => String(c.id) === String(selectedClass))) {
+      setSelectedClass('');
+    }
+  }, [loadingClassrooms, classrooms, selectedClass]);
 
   // ─── Query: ข้อมูลภาคเรียนและสัปดาห์ (Semester Info) ───
   const { data: semesterInfo } = useQuery<SemesterInfo>({
@@ -630,7 +642,11 @@ export default function Attendance({
       });
       queryClient.invalidateQueries({ queryKey: ['attendance-matrix', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['attendance-stats', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-all-class-for-scores', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-for-scores', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['affective-students', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['grades'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
 
       setAutoSaveStatus('saved');
     } catch (err) {
@@ -712,8 +728,11 @@ export default function Attendance({
       queryClient.invalidateQueries({ queryKey: ['attendance-data', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['attendance-stats', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['attendance-matrix', selectedClass] });
-      queryClient.invalidateQueries({ queryKey: ['attendance-stats', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-all-class-for-scores', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-for-scores', selectedClass] });
+      queryClient.invalidateQueries({ queryKey: ['affective-students', selectedClass] });
       queryClient.invalidateQueries({ queryKey: ['grades'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
     onError: (_err, variables) => {
       // If network failed, save to offline queue as fallback

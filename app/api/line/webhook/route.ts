@@ -23,7 +23,6 @@ import { resolveTargetWeeks, resolveCurrentTeachingWeek } from '@/lib/semester';
 import { decryptIfPresent, encryptIfPresent } from '@/lib/encryption';
 import { getOrSetCache, invalidateCache } from '@/lib/cache';
 import { getAttendanceConfig, computeAbsentConversion } from '@/lib/formatters';
-import { resolveSubmissionStatus, isSubmissionMissing } from '@/lib/submissionStatus';
 import {
   extractClassroomWeights,
   normalizeGradeCriteria,
@@ -214,10 +213,17 @@ async function handleLineWebhook(request: NextRequest, explicitChannelId?: strin
 
     const accessToken = matchedConfig.channelAccessToken;
 
-    // 4. Process events
-    for (const event of body.events) {
-      console.log(`[LINE Webhook] Processing event: ${event.type}, text: ${event.message?.text || event.postback?.data || ''}`);
-      await processEvent(event, accessToken, matchedConfig.userId);
+    // 4. Process events concurrently so batched webhooks stay well inside LINE's reply timeout
+    const results = await Promise.allSettled(
+      body.events.map((event) => {
+        console.log(`[LINE Webhook] Processing event: ${event.type}, text: ${event.message?.text || event.postback?.data || ''}`);
+        return processEvent(event, accessToken, matchedConfig.userId);
+      })
+    );
+    for (const r of results) {
+      if (r.status === 'rejected') {
+        console.error('[LINE Webhook] Event processing error:', r.reason);
+      }
     }
 
     return NextResponse.json({ status: 'ok' });
@@ -439,7 +445,7 @@ async function handleBind(
   _teacherUserId: number
 ) {
   // Search all classrooms for this student across all teachers (Shared Bot model)
-  const students = await prisma.student.findMany({
+  const allStudents = await prisma.student.findMany({
     where: {
       studentCode,
       classroomId: { not: null },
@@ -450,18 +456,25 @@ async function handleBind(
           id: true,
           name: true,
           isPortalEnabled: true,
+          semester: { select: { termNumber: true, academicYear: true, isActive: true } },
           user: { select: { name: true } },
         },
       },
     },
   });
 
-  if (students.length === 0) {
+  if (allStudents.length === 0) {
     await replyMessage(replyToken, [
       textMessage(`❌ ไม่พบรหัสนักเรียน "${studentCode}" ในระบบ\nกรุณาตรวจสอบรหัสอีกครั้ง`),
     ], accessToken);
     return;
   }
+
+  // Prefer active-semester (or unassigned-semester) classrooms so cloned past terms don't clutter binding
+  const activeStudents = allStudents.filter(
+    (s) => s.classroom && (!s.classroom.semester || s.classroom.semester.isActive)
+  );
+  const students = activeStudents.length > 0 ? activeStudents : allStudents;
 
   // Upsert binding
   const existingBinding = await prisma.lineBinding.findFirst({
@@ -574,7 +587,7 @@ async function handleSwitchClassroom(
     return;
   }
 
-  const students = await prisma.student.findMany({
+  const allStudents = await prisma.student.findMany({
     where: {
       studentCode: binding.studentCode,
       classroomId: { not: null },
@@ -585,11 +598,17 @@ async function handleSwitchClassroom(
           id: true,
           name: true,
           isPortalEnabled: true,
+          semester: { select: { termNumber: true, academicYear: true, isActive: true } },
           user: { select: { name: true } },
         },
       },
     },
   });
+
+  const activeStudents = allStudents.filter(
+    (s) => s.classroom && (!s.classroom.semester || s.classroom.semester.isActive)
+  );
+  const students = activeStudents.length > 0 ? activeStudents : allStudents;
 
   if (students.length <= 1) {
     const onlyClassroom = students[0]?.classroom;
@@ -992,15 +1011,11 @@ async function handleMissingTasksQuery(
     timetableDays,
   });
 
-  const scoresMap = new Map<
-    number,
-    { assignmentScore: number | null; postTestScore: number | null; submissionStatus?: string | null }
-  >();
+  const scoresMap = new Map<number, { assignmentScore: number | null; postTestScore: number | null }>();
   for (const sc of studentScores) {
     scoresMap.set(sc.lessonNumber, {
       assignmentScore: sc.assignmentScore !== null ? Number(sc.assignmentScore) : null,
       postTestScore: sc.postTestScore !== null ? Number(sc.postTestScore) : null,
-      submissionStatus: sc.submissionStatus,
     });
   }
 
@@ -1017,8 +1032,6 @@ async function handleMissingTasksQuery(
     const st = structureMap.get(w);
     const sc = scoresMap.get(w);
 
-    if (st && st.isPublished === false && !sc) continue;
-
     const maxAssignment = st ? Number(st.maxAssignmentScore ?? 0) : 10;
     const maxPostTest = st ? Number(st.maxPostTestScore ?? 0) : 10;
     const assignmentScore = sc?.assignmentScore ?? null;
@@ -1027,14 +1040,10 @@ async function handleMissingTasksQuery(
     const hasAssignment = maxAssignment > 0;
     const hasPostTest = maxPostTest > 0;
 
-    const submissionStatus = resolveSubmissionStatus({
-      submissionStatus: sc?.submissionStatus,
-      assignmentScore,
-    });
-    const isMissingAssignment = isSubmissionMissing(submissionStatus, maxAssignment);
+    const isMissingAssignment = hasAssignment && (assignmentScore === null || assignmentScore === 0);
     const isMissingPostTest = hasPostTest && (postTestScore === null || postTestScore === 0);
 
-    if (hasAssignment && submissionStatus !== 'excused') {
+    if (hasAssignment) {
       if (isMissingAssignment) {
         totalMissing++;
       } else {
@@ -1053,7 +1062,7 @@ async function handleMissingTasksQuery(
     if (isMissingAssignment || isMissingPostTest) {
       missingWeeks.push({
         lessonNumber: w,
-        lessonName: st?.assignmentTitle || st?.lessonName || `สัปดาห์ที่ ${w}`,
+        lessonName: st?.lessonName || `สัปดาห์ที่ ${w}`,
         missingAssignment: isMissingAssignment,
         missingPostTest: isMissingPostTest,
         maxAssignmentScore: maxAssignment,

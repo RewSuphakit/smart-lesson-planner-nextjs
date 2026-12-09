@@ -154,6 +154,7 @@ export const POST = withAuth(async (request, user) => {
     await prisma.weeklySchedule.createMany({ data });
     invalidateCache(userCacheKey(user.id, 'timetable'));
     invalidateCache(userCacheKey(user.id, 'dashboard'));
+    invalidateCache(userCacheKey(user.id, 'schedules'));
     return NextResponse.json({ message: 'Timetable entries created' }, { status: 201 });
   }
 

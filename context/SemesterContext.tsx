@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo, ReactNode } from 'react';
+import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import toast from '@/lib/toast';
 import { useAuth } from '@/context/AuthContext';
@@ -36,9 +37,15 @@ const SEMESTER_SCOPED_QUERY_PREFIXES = new Set([
   'semesters',
   'semester-info',
   'students',
+  'student-branches',
+  'student-grade-levels',
   'attendance',
   'attendance-data',
   'attendance-matrix',
+  'attendance-stats',
+  'attendance-history',
+  'attendance-records',
+  'attendance-dates',
   'attendance-for-scores',
   'attendance-all-class-for-scores',
   'scores',
@@ -57,6 +64,7 @@ export function SemesterProvider({
 }) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const router = useRouter();
   const hasInitialSemesters = Boolean(user && initialSemesters !== undefined);
   const hydratedForUserIdRef = useRef<number | null>(
     hasInitialSemesters && user ? user.id : null
@@ -139,7 +147,9 @@ export function SemesterProvider({
       setActiveSemester({ ...target, is_active: true });
 
       // Invalidate queries so that pages immediately fetch data for the new active semester
+      // Also refresh App Router RSC payloads so prefetched pages don't pass stale SSR initialData
       invalidateAllSemesterQueries();
+      router.refresh();
 
       toast.success(`เปลี่ยนเป็น "${target.name}" สำเร็จ`, {
         icon: '🎓',
@@ -153,15 +163,16 @@ export function SemesterProvider({
       toast.error(message);
       return false;
     }
-  }, [semesters, invalidateAllSemesterQueries]);
+  }, [semesters, invalidateAllSemesterQueries, router]);
 
   // Create new semester
   const createSemester = useCallback(async (data: CreateSemesterInput): Promise<Semester | null> => {
     try {
       const created = await semesterApi.createSemester(data);
       await refreshSemesters();
-      if (data.is_active) {
+      if (data.is_active || created.is_active) {
         invalidateAllSemesterQueries();
+        router.refresh();
       }
       toast.success(`สร้าง "${created.name}" สำเร็จ`);
       return created;
@@ -170,7 +181,7 @@ export function SemesterProvider({
       toast.error(message);
       return null;
     }
-  }, [refreshSemesters, invalidateAllSemesterQueries]);
+  }, [refreshSemesters, invalidateAllSemesterQueries, router]);
 
   // Update semester
   const updateSemester = useCallback(async (id: number, data: UpdateSemesterInput): Promise<Semester | null> => {
@@ -179,6 +190,7 @@ export function SemesterProvider({
       await refreshSemesters();
       if (data.is_active || activeSemester?.id === id) {
         invalidateAllSemesterQueries();
+        router.refresh();
       }
       toast.success(`อัปเดตข้อมูล "${updated.name}" สำเร็จ`);
       return updated;
@@ -187,7 +199,7 @@ export function SemesterProvider({
       toast.error(message);
       return null;
     }
-  }, [refreshSemesters, activeSemester?.id, invalidateAllSemesterQueries]);
+  }, [refreshSemesters, activeSemester?.id, invalidateAllSemesterQueries, router]);
 
   // Delete semester
   const deleteSemester = useCallback(async (id: number): Promise<boolean> => {
@@ -209,6 +221,7 @@ export function SemesterProvider({
       const res = await semesterApi.cloneSemester(sourceId, data);
       await refreshSemesters();
       invalidateAllSemesterQueries();
+      router.refresh();
       toast.success(res.message || 'คัดลอกข้อมูลภาคเรียนสำเร็จ', {
         icon: '📋',
         duration: 4000,
@@ -238,7 +251,7 @@ export function SemesterProvider({
       toast.error(message);
       return { success: false, message };
     }
-  }, [refreshSemesters, invalidateAllSemesterQueries]);
+  }, [refreshSemesters, invalidateAllSemesterQueries, router]);
 
   const contextValue = useMemo<SemesterContextType>(
     () => ({

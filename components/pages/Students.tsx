@@ -1,9 +1,11 @@
 'use client';
 
-import { useState, useMemo, useRef, useDeferredValue } from 'react';
+import { useState, useMemo, useRef, useDeferredValue, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import api from '@/services/api';
+import { useSemester } from '@/context/SemesterContext';
+import { matchInitialClassroomsForSemester } from '@/lib/classroom';
 import {
   Plus, Edit, Trash2, X, Users as UsersIcon, Loader2, Search,
   GraduationCap, Upload, CheckCircle, FileSpreadsheet,
@@ -21,6 +23,7 @@ import { combineGradeAndRoom, normalizeGradeLevel } from '@/lib/studentSections'
 interface Classroom {
   id: string | number;
   name: string;
+  semester_id?: number | null;
 }
 
 interface Student {
@@ -50,6 +53,7 @@ export default function Students({
   initialClassrooms?: Classroom[];
 } = {}) {
   const queryClient = useQueryClient();
+  const { activeSemester } = useSemester();
 
   const [showForm, setShowForm] = useState(false);
   const [showImportForm, setShowImportForm] = useState(false);
@@ -142,15 +146,24 @@ export default function Students({
   const totalAllStudents = studentSummary?.totalCount ?? totalFilteredStudents;
 
   // ─── Query: ดึงข้อมูลห้องเรียน (shared cache) ───
-  const { data: classrooms = initialClassrooms || [], isLoading: loadingClassrooms } = useQuery<Classroom[]>({
-    queryKey: ['classrooms'],
+  const matchedInitialClassrooms = matchInitialClassroomsForSemester(initialClassrooms, activeSemester?.id);
+  const { data: classrooms = matchedInitialClassrooms || [], isLoading: loadingClassrooms } = useQuery<Classroom[]>({
+    queryKey: ['classrooms', activeSemester?.id ?? 'active'],
     queryFn: async () => {
-      const res = await api.get('/classrooms');
+      const url = activeSemester?.id ? `/classrooms?semester_id=${activeSemester.id}` : '/classrooms';
+      const res = await api.get(url);
       return res.data.data || [];
     },
-    initialData: initialClassrooms && initialClassrooms.length > 0 ? initialClassrooms : undefined,
+    initialData: matchedInitialClassrooms,
     staleTime: 5 * 60 * 1000,
   });
+
+  // Clear classroom filter if active semester switched and previous classroom no longer exists in list
+  useEffect(() => {
+    if (!loadingClassrooms && filterClassroomId && !classrooms.some(c => String(c.id) === String(filterClassroomId))) {
+      setFilterClassroomId('');
+    }
+  }, [loadingClassrooms, classrooms, filterClassroomId]);
 
   // ─── Query: ดึงรายชื่อสาขาที่ไม่ซ้ำ ───
   const { data: branches = [] } = useQuery<string[]>({
@@ -183,6 +196,7 @@ export default function Students({
     queryClient.invalidateQueries({ queryKey: ['scores-matrix-data'], refetchType: 'active' });
     queryClient.invalidateQueries({ queryKey: ['affective-students'], refetchType: 'active' });
     queryClient.invalidateQueries({ queryKey: ['attendance-data'], refetchType: 'active' });
+    queryClient.invalidateQueries({ queryKey: ['dashboard'], refetchType: 'active' });
   };
 
   // ─── Mutation: สร้าง/แก้ไขนักเรียน ───
