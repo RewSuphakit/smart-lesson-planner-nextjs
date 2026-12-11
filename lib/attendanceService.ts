@@ -24,6 +24,7 @@ export type ServiceResult<T = void> =
 export function invalidateAttendanceCaches(userId: number): void {
   invalidateCache(userCacheKey(userId, 'attendance'));
   invalidateCache(userCacheKey(userId, 'grades'));
+  invalidateCache(userCacheKey(userId, 'scores'));
   invalidateCache(userCacheKey(userId, 'dashboard'));
 }
 

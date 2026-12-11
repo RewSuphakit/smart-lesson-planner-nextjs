@@ -7,6 +7,8 @@ import {
   formatScoreStructureResponse,
   formatStudentListItem,
 } from '@/lib/formatters';
+import { calculateAffectiveScore } from '@/lib/affective';
+import { extractClassroomWeights } from '@/lib/gradeCalculator';
 import { sanitizeScore } from '@/lib/sanitize';
 import {
   validateData,
@@ -42,7 +44,7 @@ export const GET = withAuth(async (request, user) => {
       userCacheKey(user.id, 'scores:matrix', numericClassroomId),
       45,
       async () => {
-        const [students, structures, scores] = await Promise.all([
+        const [students, structures, scores, attendanceGrouped] = await Promise.all([
           prisma.student.findMany({
             where: { classroomId: numericClassroomId, userId: user.id },
             select: {
@@ -87,11 +89,40 @@ export const GET = withAuth(async (request, user) => {
               updatedAt: true,
             },
           }),
+          prisma.attendance.groupBy({
+            by: ['studentId', 'status'],
+            where: { classroomId: numericClassroomId, status: { in: ['late', 'absent'] } },
+            _count: true,
+          }),
         ]);
+
+        const attByStudent = new Map<number, { late: number; absent: number }>();
+        for (const row of attendanceGrouped) {
+          const e = attByStudent.get(row.studentId) ?? { late: 0, absent: 0 };
+          if (row.status === 'late') e.late = row._count;
+          else if (row.status === 'absent') e.absent = row._count;
+          attByStudent.set(row.studentId, e);
+        }
+
+        const weightsConfig = extractClassroomWeights(classroom);
 
         return {
           classroom,
-          students: students.map(formatStudentListItem),
+          students: students.map((s) => {
+            const att = attByStudent.get(s.id);
+            const calculatedAffective = calculateAffectiveScore({
+              baseScore: s.affectiveScore !== null && s.affectiveScore !== undefined ? Number(s.affectiveScore) : null,
+              maxWeight: weightsConfig.affectiveWeight,
+              absentCount: att?.absent ?? 0,
+              lateCount: att?.late ?? 0,
+              absentDeduction: weightsConfig.absentDeductionScore,
+              lateDeduction: weightsConfig.lateDeductionScore,
+            });
+            return {
+              ...formatStudentListItem(s),
+              affective_score: calculatedAffective,
+            };
+          }),
           structures: structures.map(formatScoreStructureResponse),
           scores: scores.map(formatScoreResponse),
         };
