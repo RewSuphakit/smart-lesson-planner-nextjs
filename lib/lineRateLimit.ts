@@ -11,6 +11,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import prisma from '@/lib/prisma';
 
 export type QueryCategory = 'attendance' | 'score' | 'tasks';
@@ -32,11 +33,18 @@ interface DailyCheckRecord {
   timestamp: number; // Unix ms
 }
 
+interface BindAttemptRecord {
+  count: number;
+  resetAt: number;
+}
+
 interface RateLimitStore {
-  // key: `${lineUserId}:${studentCode}:${classroomId}:${category}` -> DailyCheckRecord
+  // key: SHA-256 hash of `${lineUserId}:${studentCode}:${classroomId}:${category}` -> DailyCheckRecord
   checks: Record<string, DailyCheckRecord>;
-  // key: lineUserId -> last request timestamp ms
+  // key: hashed lineUserId -> last request timestamp ms
   lastRequestByUserId: Record<string, number>;
+  // key: hashed lineUserId -> bind attempt counter
+  bindAttemptsByUserId?: Record<string, BindAttemptRecord>;
 }
 
 declare global {
@@ -46,6 +54,12 @@ declare global {
 const DATA_DIR = path.join(process.cwd(), '.data');
 const PERSISTENT_FILE = path.join(DATA_DIR, 'line-rate-limit.json');
 const RAPID_FLOOD_THRESHOLD_MS = 5000; // 5 seconds between rapid requests
+const BIND_WINDOW_MS = 15 * 60 * 1000; // 15 minutes window for bind attempts
+const MAX_BIND_ATTEMPTS_PER_WINDOW = 5;
+
+function hashIdentifier(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex').slice(0, 32);
+}
 
 function isServerlessEnv(): boolean {
   return !!process.env.VERCEL || !!process.env.AWS_LAMBDA_FUNCTION_NAME;
@@ -156,7 +170,7 @@ function pruneOldRecords(store: RateLimitStore): void {
 }
 
 /**
- * Build composite storage key
+ * Build anonymized composite storage key (SHA-256 hash so local disk files never store raw LINE/student IDs)
  */
 function buildKey(
   lineUserId: string,
@@ -165,7 +179,7 @@ function buildKey(
   category: QueryCategory
 ): string {
   const cId = classroomId ?? '0';
-  return `${lineUserId}:${studentCode}:${cId}:${category}`;
+  return hashIdentifier(`${lineUserId}:${studentCode}:${cId}:${category}`);
 }
 
 export interface CheckRateLimitParams {
@@ -235,7 +249,8 @@ export function checkRateLimit({
   const now = Date.now();
 
   // 1. Anti-flood check (rapid queries within 5 seconds)
-  const lastUserReq = store.lastRequestByUserId[lineUserId] || 0;
+  const userKey = hashIdentifier(lineUserId);
+  const lastUserReq = store.lastRequestByUserId[userKey] || 0;
   if (now - lastUserReq < RAPID_FLOOD_THRESHOLD_MS) {
     const waitSec = Math.ceil((RAPID_FLOOD_THRESHOLD_MS - (now - lastUserReq)) / 1000);
     return {
@@ -360,7 +375,7 @@ export function recordSuccessfulQuery(params: CheckRateLimitParams): void {
     date: today,
     timestamp: now,
   };
-  store.lastRequestByUserId[lineUserId] = now;
+  store.lastRequestByUserId[hashIdentifier(lineUserId)] = now;
 
   scheduleSave();
   void persistQueryToDb(params, today, new Date(now));
@@ -380,7 +395,7 @@ export async function recordSuccessfulQueryAsync(params: CheckRateLimitParams): 
     date: today,
     timestamp: now,
   };
-  store.lastRequestByUserId[lineUserId] = now;
+  store.lastRequestByUserId[hashIdentifier(lineUserId)] = now;
 
   scheduleSave();
   await persistQueryToDb(params, today, new Date(now));
@@ -391,7 +406,46 @@ export async function recordSuccessfulQueryAsync(params: CheckRateLimitParams): 
  */
 export function recordUserActivity(lineUserId: string): void {
   const store = getStore();
-  store.lastRequestByUserId[lineUserId] = Date.now();
+  store.lastRequestByUserId[hashIdentifier(lineUserId)] = Date.now();
+}
+
+/**
+ * Anti-brute-force rate limit for LINE account binding ("ผูก <studentCode> <verifyName>"):
+ * max 5 attempts per 15 minutes per LINE user.
+ */
+export function checkBindRateLimit(lineUserId: string): { allowed: boolean; message?: string } {
+  const store = getStore();
+  if (!store.bindAttemptsByUserId) {
+    store.bindAttemptsByUserId = {};
+  }
+
+  const now = Date.now();
+  const userKey = hashIdentifier(lineUserId);
+  const entry = store.bindAttemptsByUserId[userKey];
+
+  if (Object.keys(store.bindAttemptsByUserId).length > 2000) {
+    for (const [k, v] of Object.entries(store.bindAttemptsByUserId)) {
+      if (now > v.resetAt) {
+        delete store.bindAttemptsByUserId[k];
+      }
+    }
+  }
+
+  if (!entry || now > entry.resetAt) {
+    store.bindAttemptsByUserId[userKey] = { count: 1, resetAt: now + BIND_WINDOW_MS };
+    return { allowed: true };
+  }
+
+  if (entry.count >= MAX_BIND_ATTEMPTS_PER_WINDOW) {
+    const waitMins = Math.max(1, Math.ceil((entry.resetAt - now) / 60000));
+    return {
+      allowed: false,
+      message: `⏳ มีการส่งคำขอผูกบัญชีบ่อยเกินไป กรุณารอ ${waitMins} นาทีแล้วลองใหม่อีกครั้งครับ`,
+    };
+  }
+
+  entry.count += 1;
+  return { allowed: true };
 }
 
 /**

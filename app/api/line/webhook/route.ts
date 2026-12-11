@@ -29,11 +29,13 @@ import {
   calculateStudentGradeSummary,
 } from '@/lib/gradeCalculator';
 import {
+  checkBindRateLimit,
   checkRateLimitAsync,
   recordSuccessfulQueryAsync,
   recordUserActivity,
   getDailyQuotaStatusAsync,
 } from '@/lib/lineRateLimit';
+import { isValidStudentVerifyInput, matchesStudentNameVerification } from '@/lib/studentVerification';
 import {
   verifyLineSignature,
   replyMessage,
@@ -216,7 +218,7 @@ async function handleLineWebhook(request: NextRequest, explicitChannelId?: strin
     // 4. Process events concurrently so batched webhooks stay well inside LINE's reply timeout
     const results = await Promise.allSettled(
       body.events.map((event) => {
-        console.log(`[LINE Webhook] Processing event: ${event.type}, text: ${event.message?.text || event.postback?.data || ''}`);
+        console.log(`[LINE Webhook] Processing event: ${event.type}`);
         return processEvent(event, accessToken, matchedConfig.userId);
       })
     );
@@ -286,7 +288,7 @@ async function handleTextMessage(
     if (!binding) {
       await replyMessage(
         replyToken,
-        [textMessage('❌ ยังไม่ได้ผูกบัญชี กรุณาพิมพ์ "ผูก <รหัสนักเรียน>" ก่อนใช้งานครับ')],
+        [textMessage('❌ ยังไม่ได้ผูกบัญชี กรุณาพิมพ์ "ผูก <รหัสนักเรียน> <ชื่อหรือนามสกุล>" ก่อนใช้งานครับ')],
         accessToken
       );
       return;
@@ -296,12 +298,29 @@ async function handleTextMessage(
     return;
   }
 
-  // --- Bind account: "ผูก 12345" ---
-  const bindMatch = text.match(/^(?:ผูก|bind|register|ลงทะเบียน)\s+(.+)$/i);
+  // --- Bind account (PDPA verified): "ผูก 12345 สมชาย" ---
+  const bindMatch = text.match(/^(?:ผูก|bind|register|ลงทะเบียน)(?:\s+(.*))?$/i);
   if (bindMatch) {
     recordUserActivity(lineUserId);
-    const studentCode = bindMatch[1].trim();
-    await handleBind(replyToken, lineUserId, studentCode, accessToken, teacherUserId);
+    const argsStr = (bindMatch[1] || '').trim();
+    const parts = argsStr.split(/\s+/).filter(Boolean);
+    const studentCode = parts[0] || '';
+    const verifyName = parts.slice(1).join(' ').trim();
+    if (!studentCode || !verifyName) {
+      await replyMessage(
+        replyToken,
+        [
+          textMessage(
+            '🔐 เพื่อคุ้มครองข้อมูลส่วนบุคคล (PDPA)\n' +
+            'กรุณาระบุทั้ง "รหัสนักเรียน" และ "ชื่อหรือนามสกุล" เพื่อยืนยันตัวตน\n\n' +
+            'ตัวอย่าง:\nผูก 65001 สมชาย'
+          ),
+        ],
+        accessToken
+      );
+      return;
+    }
+    await handleBind(replyToken, lineUserId, studentCode, verifyName, accessToken, teacherUserId);
     return;
   }
 
@@ -379,7 +398,7 @@ async function handlePostback(
 
     if (!binding) {
       await replyMessage(event.replyToken!, [
-        textMessage('❌ ยังไม่ได้ผูกบัญชี กรุณาพิมพ์ "ผูก <รหัสนักเรียน>" ก่อน'),
+        textMessage('❌ ยังไม่ได้ผูกบัญชี กรุณาพิมพ์ "ผูก <รหัสนักเรียน> <ชื่อหรือนามสกุล>" ก่อน'),
       ], accessToken);
       return;
     }
@@ -441,9 +460,30 @@ async function handleBind(
   replyToken: string,
   lineUserId: string,
   studentCode: string,
+  verifyName: string,
   accessToken: string,
   _teacherUserId: number
 ) {
+  // Anti-brute-force rate limit per LINE user
+  const bindLimit = checkBindRateLimit(lineUserId);
+  if (!bindLimit.allowed) {
+    await replyMessage(
+      replyToken,
+      [textMessage(bindLimit.message || '⏳ กรุณารอสักครู่แล้วลองใหม่อีกครั้ง')],
+      accessToken
+    );
+    return;
+  }
+
+  if (!isValidStudentVerifyInput(verifyName)) {
+    await replyMessage(
+      replyToken,
+      [textMessage('❌ กรุณาระบุชื่อหรือนามสกุล (อย่างน้อย 2 ตัวอักษร) ต่อท้ายรหัสนักเรียน เช่น "ผูก 65001 สมชาย"')],
+      accessToken
+    );
+    return;
+  }
+
   // Search all classrooms for this student across all teachers (Shared Bot model)
   const allStudents = await prisma.student.findMany({
     where: {
@@ -463,18 +503,34 @@ async function handleBind(
     },
   });
 
-  if (allStudents.length === 0) {
+  // Verify student name against candidate records (prevents unauthenticated studentCode enumeration)
+  const verifiedStudents = allStudents.filter((s) =>
+    matchesStudentNameVerification(s.name, verifyName)
+  );
+
+  if (verifiedStudents.length === 0) {
     await replyMessage(replyToken, [
-      textMessage(`❌ ไม่พบรหัสนักเรียน "${studentCode}" ในระบบ\nกรุณาตรวจสอบรหัสอีกครั้ง`),
+      textMessage(
+        '❌ ไม่พบข้อมูลนักเรียน หรือรหัสนักเรียนและชื่อ-นามสกุลไม่ตรงกัน\n' +
+        'กรุณาตรวจสอบและพิมพ์ใหม่ เช่น "ผูก 65001 สมชาย"'
+      ),
     ], accessToken);
     return;
   }
 
   // Prefer active-semester (or unassigned-semester) classrooms so cloned past terms don't clutter binding
-  const activeStudents = allStudents.filter(
+  const activeStudents = verifiedStudents.filter(
     (s) => s.classroom && (!s.classroom.semester || s.classroom.semester.isActive)
   );
-  const students = activeStudents.length > 0 ? activeStudents : allStudents;
+  const students = activeStudents.length > 0 ? activeStudents : verifiedStudents;
+
+  // Do not bind or leak student name if every matching classroom currently disables Portal access
+  if (students.every((s) => !s.classroom?.isPortalEnabled)) {
+    await replyMessage(replyToken, [
+      textMessage('🔒 ขณะนี้ครูผู้สอนปิดระบบตรวจสอบผลการเรียนชั่วคราว ยังไม่สามารถผูกบัญชีได้ในขณะนี้'),
+    ], accessToken);
+    return;
+  }
 
   // Upsert binding
   const existingBinding = await prisma.lineBinding.findFirst({
@@ -483,7 +539,7 @@ async function handleBind(
 
   if (existingBinding) {
     await replyMessage(replyToken, [
-      textMessage(`✅ บัญชี LINE ของคุณผูกกับรหัส ${studentCode} อยู่แล้ว\n\nพิมพ์ "คะแนน" หรือ "เข้าเรียน" เพื่อดูข้อมูล`),
+      textMessage(`✅ บัญชี LINE ของคุณผูกกับข้อมูลนักเรียนอยู่แล้ว\n\nพิมพ์ "คะแนน" หรือ "เข้าเรียน" เพื่อดูข้อมูล`),
     ], accessToken);
     return;
   }
@@ -557,14 +613,14 @@ async function handleUnbind(replyToken: string, lineUserId: string, accessToken:
 
   if (deleted.count === 0) {
     await replyMessage(replyToken, [
-      textMessage('ℹ️ ไม่พบบัญชีที่ผูกอยู่กับ LINE นี้\n\nพิมพ์ "ผูก <รหัสนักเรียน>" เพื่อเริ่มต้นใช้งาน'),
+      textMessage('ℹ️ ไม่พบบัญชีที่ผูกอยู่กับ LINE นี้\n\nพิมพ์ "ผูก <รหัสนักเรียน> <ชื่อหรือนามสกุล>" เพื่อเริ่มต้นใช้งาน'),
     ], accessToken);
   } else {
-    const infoText = studentName ? `\n👤 ${studentName} (รหัส ${existing?.studentCode})` : (existing?.studentCode ? ` (รหัส ${existing.studentCode})` : '');
+    const infoText = studentName ? ` (${studentName})` : '';
     await replyMessage(replyToken, [
       textMessage(
-        `✅ ลบการผูกบัญชีเรียบร้อยแล้ว${infoText}\n\n` +
-        `คุณสามารถพิมพ์ "ผูก <รหัสนักเรียน>" เพื่อผูกบัญชีใหม่ได้ตลอดเวลา`
+        `✅ ลบการผูกบัญชี${infoText} เรียบร้อยแล้ว\n\n` +
+        `คุณสามารถพิมพ์ "ผูก <รหัสนักเรียน> <ชื่อหรือนามสกุล>" เพื่อผูกบัญชีใหม่ได้ตลอดเวลา`
       ),
     ], accessToken);
   }
@@ -582,7 +638,7 @@ async function handleSwitchClassroom(
 
   if (!binding) {
     await replyMessage(replyToken, [
-      textMessage('❌ ยังไม่ได้ผูกบัญชี\nกรุณาพิมพ์ "ผูก <รหัสนักเรียน>" ก่อน'),
+      textMessage('❌ ยังไม่ได้ผูกบัญชี\nกรุณาพิมพ์ "ผูก <รหัสนักเรียน> <ชื่อหรือนามสกุล>" ก่อน'),
     ], accessToken);
     return;
   }
@@ -1147,7 +1203,7 @@ async function resolveStudentContext(lineUserId: string, _teacherUserId: number)
       binding: null,
       student: null,
       classroom: null,
-      errorMsg: '❌ ยังไม่ได้ผูกบัญชี\nกรุณาพิมพ์ "ผูก <รหัสนักเรียน>" เพื่อเริ่มต้นใช้งาน',
+      errorMsg: '❌ ยังไม่ได้ผูกบัญชี\nกรุณาพิมพ์ "ผูก <รหัสนักเรียน> <ชื่อหรือนามสกุล>" เพื่อเริ่มต้นใช้งาน',
     };
   }
 

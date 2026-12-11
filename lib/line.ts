@@ -661,7 +661,7 @@ export function buildHelpMessage(): Record<string, unknown> {
             },
             {
               type: 'text',
-              text: 'พิมพ์ "ผูก 12345" (ใส่รหัสนักเรียน)\nตัวอย่าง: ผูก 65001',
+              text: 'พิมพ์ "ผูก <รหัส> <ชื่อ/นามสกุล>"\nตัวอย่าง: ผูก 65001 สมชาย',
               size: 'sm',
               color: '#555555',
               wrap: true,

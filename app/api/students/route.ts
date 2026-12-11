@@ -6,7 +6,7 @@ import { invalidateCache, userCacheKey, getOrSetCache } from '@/lib/cache';
 import { formatStudentListItem } from '@/lib/formatters';
 import { sanitizeExamScore, sanitizeFinalExamPayload } from '@/lib/sanitize';
 import { normalizeGradeLevel, normalizeBranchDisplay } from '@/lib/studentSections';
-import { persistAvatarDataUri, removeAvatarFileIfLocal, resolveStudentAvatarUrl } from '@/lib/avatarStorage';
+import { persistAvatarDataUri, removeAvatarFileIfLocal, resolveStudentAvatarUrl, isStoredLocalAvatar } from '@/lib/avatarStorage';
 
 export const GET = withAuth(async (request, user) => {
   const { searchParams } = new URL(request.url);
@@ -198,7 +198,7 @@ export const POST = withAuth(async (request, user) => {
       }
     }
 
-    const data = validation.data.students.map((s, idx) => ({
+    const data = validation.data.students.map((s) => ({
       userId: user.id,
       name: s.name,
       studentCode: s.student_code || null,
@@ -206,7 +206,7 @@ export const POST = withAuth(async (request, user) => {
       branch: s.branch ? normalizeBranchDisplay(s.branch) || null : null,
       email: s.email || null,
       classroomId: s.classroom_id ? Number(s.classroom_id) : null,
-      avatar: s.avatar ? persistAvatarDataUri(s.avatar, `student-${user.id}-${idx}`) : null,
+      avatar: s.avatar ? persistAvatarDataUri(s.avatar, 'student', { isPrivate: true }) : null,
     }));
 
     const result = await prisma.student.createMany({ data });
@@ -245,7 +245,7 @@ export const POST = withAuth(async (request, user) => {
       email: validation.data.email || null,
       classroomId: validation.data.classroom_id ? Number(validation.data.classroom_id) : null,
       avatar: validation.data.avatar
-        ? persistAvatarDataUri(validation.data.avatar, `student-${user.id}`)
+        ? persistAvatarDataUri(validation.data.avatar, 'student', { isPrivate: true })
         : null,
     },
     include: {
@@ -430,7 +430,7 @@ export const DELETE = withAuth(async (request, user) => {
 
   const cleanupUnsharedAvatars = async (avatarPaths: Array<string | null>) => {
     const localPaths = Array.from(
-      new Set(avatarPaths.filter((a): a is string => Boolean(a && a.startsWith('/uploads/avatars/'))))
+      new Set(avatarPaths.filter((a): a is string => isStoredLocalAvatar(a)))
     );
     if (localPaths.length === 0) return;
     const stillReferenced = await prisma.student.findMany({
@@ -448,7 +448,7 @@ export const DELETE = withAuth(async (request, user) => {
   // Case 1: Delete all students of this user (explicit all=true)
   if (all === 'true') {
     const avatarsToCheck = await prisma.student.findMany({
-      where: { userId: user.id, avatar: { startsWith: '/uploads/avatars/' } },
+      where: { userId: user.id, OR: [{ avatar: { startsWith: '/uploads/avatars/' } }, { avatar: { startsWith: 'private-avatar:' } }] },
       select: { avatar: true },
     });
     const result = await prisma.student.deleteMany({
@@ -474,7 +474,7 @@ export const DELETE = withAuth(async (request, user) => {
       return NextResponse.json({ message: 'กรุณาระบุรหัสนักเรียนที่ต้องการลบ' }, { status: 400 });
     }
     const avatarsToCheck = await prisma.student.findMany({
-      where: { id: { in: ids }, userId: user.id, avatar: { startsWith: '/uploads/avatars/' } },
+      where: { id: { in: ids }, userId: user.id, OR: [{ avatar: { startsWith: '/uploads/avatars/' } }, { avatar: { startsWith: 'private-avatar:' } }] },
       select: { avatar: true },
     });
     const result = await prisma.student.deleteMany({
@@ -510,7 +510,7 @@ export const DELETE = withAuth(async (request, user) => {
     }
 
     const avatarsToCheck = await prisma.student.findMany({
-      where: { userId: user.id, classroomId: cid, avatar: { startsWith: '/uploads/avatars/' } },
+      where: { userId: user.id, classroomId: cid, OR: [{ avatar: { startsWith: '/uploads/avatars/' } }, { avatar: { startsWith: 'private-avatar:' } }] },
       select: { avatar: true },
     });
     const result = await prisma.student.deleteMany({

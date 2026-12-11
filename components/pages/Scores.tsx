@@ -25,6 +25,7 @@ import {
   WeeklyFocusView,
   parseSafeDateStr,
   formatThaiFullDateHeader,
+  calculateScoreWeekDates,
   type Classroom,
   type Student,
   type ScoreStructure,
@@ -249,47 +250,13 @@ export default function Scores({
 
   // Generate Calculated Dates for All Weeks (W1 .. W18 or W15)
   const calculatedWeekDates = useMemo(() => {
-    if (!semesterStartDate) return {};
-
-    const validTeachingDays = classTeachingDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
-    const effectiveTeachingDays = validTeachingDays.length > 0 ? validTeachingDays : [2];
-
-    // Parse YYYY-MM-DD strictly in UTC so local browser timezone offsets cannot shift dates
-    const parts = semesterStartDate.split('-').map(Number);
-    const startUtc =
-      parts.length === 3 && parts.every((n) => !Number.isNaN(n))
-        ? new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]))
-        : new Date(semesterStartDate);
-    if (isNaN(startUtc.getTime())) return {};
-
     const targetWeeks = classroomObj?.total_weeks || (classroomObj?.curriculum_type === 'pvs' ? 15 : 18);
-    const getSchemaDay = (d: Date) => (d.getUTCDay() + 6) % 7;
-
-    const current = new Date(startUtc);
-    let guard = 0;
-    while (!effectiveTeachingDays.includes(getSchemaDay(current)) && guard < 7) {
-      current.setUTCDate(current.getUTCDate() + 1);
-      guard++;
-    }
-
-    const weekMap: Record<number, string> = {};
-    const firstTeachingDay = new Date(current);
-
-    const validActualDates = Array.from(
-      new Set(allClassAttendance.map(r => parseSafeDateStr(r.date)).filter(d => d !== ''))
-    ).sort();
-
-    for (let w = 1; w <= targetWeeks; w++) {
-      if (validActualDates[w - 1]) {
-        weekMap[w] = validActualDates[w - 1];
-      } else {
-        const wDate = new Date(firstTeachingDay);
-        wDate.setUTCDate(firstTeachingDay.getUTCDate() + (w - 1) * 7);
-        weekMap[w] = wDate.toISOString().split('T')[0];
-      }
-    }
-
-    return weekMap;
+    return calculateScoreWeekDates({
+      semesterStartDate,
+      teachingDays: classTeachingDays,
+      totalWeeks: targetWeeks,
+      actualAttendanceDates: allClassAttendance.map((r) => parseSafeDateStr(r.date)),
+    });
   }, [semesterStartDate, classTeachingDays, classroomObj, allClassAttendance]);
 
   // ─── Composite Matrix Query: ดึงข้อมูลนักเรียน + โครงสร้างคะแนน + คะแนนทั้งหมด ───

@@ -15,6 +15,7 @@ export interface OfflineAttendanceRecord {
 const QUEUE_STORAGE_KEY = 'smart_planner_offline_attendance_queue';
 const ROSTER_CACHE_PREFIX = 'smart_planner_roster_';
 const ATT_STATE_CACHE_PREFIX = 'smart_planner_att_state_';
+const ROSTER_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // Auto-expire cached student rosters after 24 hours
 
 // Dispatch custom event to notify components when queue changes
 function notifyQueueUpdated(count: number) {
@@ -203,6 +204,10 @@ export function getCachedClassroomRoster<T = unknown>(classroomId: string | numb
     const raw = localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
+    if (typeof parsed?.cachedAt === 'number' && Date.now() - parsed.cachedAt > ROSTER_CACHE_TTL_MS) {
+      localStorage.removeItem(key);
+      return null;
+    }
     return Array.isArray(parsed?.students) ? (parsed.students as T[]) : null;
   } catch {
     return null;
@@ -242,6 +247,10 @@ export function getCachedAttendanceState(
     const raw = localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
+    if (typeof parsed?.cachedAt === 'number' && Date.now() - parsed.cachedAt > ROSTER_CACHE_TTL_MS) {
+      localStorage.removeItem(key);
+      return null;
+    }
     return parsed?.state || null;
   } catch {
     return null;

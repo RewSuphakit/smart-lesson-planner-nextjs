@@ -210,6 +210,14 @@ export function AuthProvider({
       // Ignore network errors during logout
     } finally {
       clearUserSessionData();
+      if (typeof window !== 'undefined') {
+        if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+          navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_CACHE' });
+        }
+        if ('caches' in window) {
+          caches.keys().then((names) => names.forEach((n) => caches.delete(n))).catch(() => {});
+        }
+      }
       if (typeof document !== 'undefined') {
         document.cookie = 'logged_in=; Max-Age=0; path=/;';
       }

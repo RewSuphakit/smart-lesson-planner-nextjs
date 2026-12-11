@@ -10,28 +10,8 @@ import {
   normalizeGradeCriteria,
   calculateStudentGradeSummary,
 } from '@/lib/gradeCalculator';
-import { persistAvatarDataUri, resolveStudentAvatarUrl } from '@/lib/avatarStorage';
-
-function stripThaiNamePrefix(raw: string): string {
-  return raw
-    .trim()
-    .replace(/^(นางสาว|เด็กชาย|เด็กหญิง|น\.ส\.|ด\.ช\.|ด\.ญ\.|นาย|นาง)\s*/i, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
-}
-
-function matchesStudentNameVerification(fullName: string, verifyInput: string): boolean {
-  const cleanFull = stripThaiNamePrefix(fullName);
-  const cleanInput = stripThaiNamePrefix(verifyInput);
-  if (!cleanInput || cleanInput.length < 2) return false;
-  if (cleanFull === cleanInput) return true;
-
-  const tokens = cleanFull.split(' ').filter(Boolean);
-  return tokens.some(
-    (token) => token === cleanInput || (cleanInput.length >= 3 && token.startsWith(cleanInput))
-  );
-}
+import { persistAvatarDataUri, removeAvatarFileIfLocal, resolveStudentAvatarUrl, isStoredLocalAvatar } from '@/lib/avatarStorage';
+import { isValidStudentVerifyInput, matchesStudentNameVerification } from '@/lib/studentVerification';
 
 function toLightweightAvatarUrl(student: { id: number; avatar?: string | null; updatedAt: Date }): string | null {
   return resolveStudentAvatarUrl(student.id, student.avatar, student.updatedAt);
@@ -50,7 +30,31 @@ async function loadAvatarUrl(student: { id: number; updatedAt: Date }): Promise<
   return toLightweightAvatarUrl({ id: student.id, avatar: row?.avatar ?? null, updatedAt: student.updatedAt });
 }
 
-export async function GET(request: NextRequest) {
+// GET is disabled so student codes and names are never transmitted in URL query strings / server access logs
+export async function GET() {
+  return NextResponse.json(
+    { message: 'กรุณาใช้คำขอแบบ POST เพื่อตรวจสอบข้อมูลนักเรียน' },
+    { status: 405 }
+  );
+}
+
+// DELETE clears the student portal session cookie when the user resets / logs out of the portal
+export async function DELETE() {
+  const response = NextResponse.json({ status: 'ok', message: 'ออกจากระบบพอร์ทัลเรียบร้อย' });
+  response.cookies.set({
+    name: 'portal_session',
+    value: '',
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 0,
+    expires: new Date(0),
+  });
+  return response;
+}
+
+export async function POST(request: NextRequest) {
   try {
     // Arcjet Rate Limiting & Bot Protection against student ID scraping / enumeration
     const arcjetCheck = await protectRequest(request, portalLimiter);
@@ -58,10 +62,10 @@ export async function GET(request: NextRequest) {
       return arcjetCheck.response!;
     }
 
-    const { searchParams } = new URL(request.url);
-    const code = searchParams.get('code')?.trim();
-    const verifyName = searchParams.get('verify_name')?.trim() || '';
-    const classroomIdParam = searchParams.get('classroom_id');
+    const body = await request.json().catch(() => null);
+    const code = typeof body?.code === 'string' ? body.code.trim() : '';
+    const verifyName = typeof body?.verify_name === 'string' ? body.verify_name.trim() : '';
+    const classroomIdParam = body?.classroom_id ?? null;
 
     if (!code) {
       return NextResponse.json(
@@ -75,12 +79,12 @@ export async function GET(request: NextRequest) {
     const existingSession = portalSessionCookie ? verifyPortalSession(portalSessionCookie) : null;
     const hasActiveSessionForCode = Boolean(
       existingSession &&
-        existingSession.studentCode.trim().toLowerCase() === code.toLowerCase() &&
-        existingSession.studentIds &&
-        existingSession.studentIds.length > 0
+      existingSession.studentCode.trim().toLowerCase() === code.toLowerCase() &&
+      existingSession.studentIds &&
+      existingSession.studentIds.length > 0
     );
 
-    if (!hasActiveSessionForCode && stripThaiNamePrefix(verifyName).length < 2) {
+    if (!hasActiveSessionForCode && !isValidStudentVerifyInput(verifyName)) {
       return NextResponse.json(
         { message: 'กรุณาระบุชื่อหรือนามสกุล (อย่างน้อย 2 ตัวอักษร) เพื่อยืนยันตัวตน' },
         { status: 400 }
@@ -171,6 +175,18 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    // If EVERY enrolled classroom currently has Student Portal disabled, return 403 without leaking student identity or issuing portal_session
+    const hasAnyOpenClassroom = validClassrooms.some((s) => s.classroom!.isPortalEnabled);
+    if (!hasAnyOpenClassroom) {
+      return NextResponse.json(
+        {
+          status: 'portal_disabled',
+          message: 'ครูผู้สอนปิดระบบตรวจสอบผลการเรียนชั่วคราวในขณะนี้ กรุณาติดต่อครูประจำวิชา',
+        },
+        { status: 403 }
+      );
+    }
+
     // If multiple classrooms found and no classroom_id requested, return list for selection
     if (validClassrooms.length > 1 && !classroomIdParam) {
       const firstStudentAvatar = await loadAvatarUrl(matchingStudents[0]);
@@ -228,7 +244,7 @@ export async function GET(request: NextRequest) {
 
     const classroom = targetStudent.classroom!;
 
-    // If subject teacher has disabled Student Portal for this classroom, return locked status without querying/exposing scores or attendance
+    // If subject teacher has disabled Student Portal for this specific classroom (while another subject is open), return locked status without exposing student_code or scores
     if (!classroom.isPortalEnabled) {
       const targetAvatar = await loadAvatarUrl(targetStudent);
       const disabledResponse = NextResponse.json({
@@ -236,7 +252,6 @@ export async function GET(request: NextRequest) {
         student: {
           id: targetStudent.id,
           name: targetStudent.name,
-          student_code: targetStudent.studentCode,
           grade_level: targetStudent.gradeLevel,
           avatar: targetAvatar,
         },
@@ -598,10 +613,6 @@ export async function PATCH(request: NextRequest) {
   return handleAvatarUpdate(request);
 }
 
-export async function POST(request: NextRequest) {
-  return handleAvatarUpdate(request);
-}
-
 async function handleAvatarUpdate(request: NextRequest) {
   try {
     const arcjetCheck = await protectRequest(request, portalLimiter);
@@ -609,8 +620,24 @@ async function handleAvatarUpdate(request: NextRequest) {
       return arcjetCheck.response!;
     }
 
-    const body = await request.json();
-    const studentCode = typeof body.student_code === 'string' ? body.student_code.trim() : '';
+    // Security Verification FIRST (before any DB lookup) to prevent studentCode enumeration via 404 vs 403
+    const portalSessionCookie = request.cookies.get('portal_session')?.value;
+    const verifiedSession = portalSessionCookie ? verifyPortalSession(portalSessionCookie) : null;
+    const authUser = getAuthUser(request);
+
+    const hasValidPortalSession = Boolean(
+      verifiedSession && verifiedSession.studentIds && verifiedSession.studentIds.length > 0
+    );
+
+    if (!hasValidPortalSession && !authUser) {
+      return NextResponse.json(
+        { message: 'ไม่ได้รับอนุญาตให้แก้ไขข้อมูลนักเรียน กรุณาเปิดดูข้อมูลผ่านพอร์ทัลก่อนทำรายการ' },
+        { status: 403 }
+      );
+    }
+
+    const body = await request.json().catch(() => null);
+    const studentCode = typeof body?.student_code === 'string' ? body.student_code.trim() : '';
     if (!studentCode) {
       return NextResponse.json(
         { message: 'กรุณาระบุรหัสประจำตัวนักเรียน (student_code)' },
@@ -618,43 +645,33 @@ async function handleAvatarUpdate(request: NextRequest) {
       );
     }
 
-    const students = await prisma.student.findMany({
-      where: { studentCode },
+    const sessionMatchesCode = Boolean(
+      hasValidPortalSession &&
+        verifiedSession!.studentCode.trim().toLowerCase() === studentCode.toLowerCase()
+    );
+
+    if (!sessionMatchesCode && !authUser) {
+      return NextResponse.json(
+        { message: 'ไม่ได้รับอนุญาตให้แก้ไขข้อมูลนักเรียน กรุณาเปิดดูข้อมูลผ่านพอร์ทัลก่อนทำรายการ' },
+        { status: 403 }
+      );
+    }
+
+    // Scoped lookup — only query rows the caller is already authorized to access
+    const authorizedStudents = await prisma.student.findMany({
+      where: sessionMatchesCode
+        ? { id: { in: verifiedSession!.studentIds! }, studentCode }
+        : { userId: authUser!.id, studentCode },
       select: {
         id: true,
         userId: true,
+        avatar: true,
         classroom: {
           select: { isPortalEnabled: true },
         },
       },
     });
-
-    if (students.length === 0) {
-      return NextResponse.json(
-        { message: 'ไม่พบข้อมูลนักเรียนด้วยรหัสประจำตัวนี้' },
-        { status: 404 }
-      );
-    }
-
-    // Security Verification: Require valid signed portal session (scoped to verified studentIds) or teacher auth
-    const portalSessionCookie = request.cookies.get('portal_session')?.value;
-    const verifiedSession = portalSessionCookie ? verifyPortalSession(portalSessionCookie) : null;
-    const authUser = getAuthUser(request);
-
-    let authorizedStudents: typeof students = [];
-    let isTeacherAuthorized = false;
-    if (
-      verifiedSession &&
-      verifiedSession.studentCode.trim().toLowerCase() === studentCode.toLowerCase() &&
-      verifiedSession.studentIds &&
-      verifiedSession.studentIds.length > 0
-    ) {
-      const allowedSet = new Set(verifiedSession.studentIds);
-      authorizedStudents = students.filter((s) => allowedSet.has(s.id));
-    } else if (authUser) {
-      authorizedStudents = students.filter((s) => s.userId === authUser.id);
-      isTeacherAuthorized = authorizedStudents.length > 0;
-    }
+    const isTeacherAuthorized = !sessionMatchesCode && Boolean(authUser) && authorizedStudents.length > 0;
 
     if (authorizedStudents.length === 0) {
       return NextResponse.json(
@@ -691,10 +708,14 @@ async function handleAvatarUpdate(request: NextRequest) {
           { status: 400 }
         );
       }
-      avatar = persistAvatarDataUri(rawAvatar, `portal-${studentCode}`);
+      // Store privately outside /public with an opaque filename (never embedding studentCode)
+      avatar = persistAvatarDataUri(rawAvatar, 'student', { isPrivate: true });
     }
 
     const authorizedIds = authorizedStudents.map((s) => s.id);
+    const oldLocalAvatars = Array.from(
+      new Set(authorizedStudents.map((s) => s.avatar).filter((a): a is string => isStoredLocalAvatar(a)))
+    );
 
     // Update ONLY the verified student's own records (never cross-school records sharing the same code)
     await prisma.student.updateMany({
@@ -704,6 +725,21 @@ async function handleAvatarUpdate(request: NextRequest) {
       },
       data: { avatar },
     });
+
+    // Clean up replaced local avatar files that are no longer referenced by any row
+    const oldPathsToCheck = oldLocalAvatars.filter((p) => p !== avatar);
+    if (oldPathsToCheck.length > 0) {
+      const stillReferenced = await prisma.student.findMany({
+        where: { avatar: { in: oldPathsToCheck } },
+        select: { avatar: true },
+      });
+      const inUse = new Set(stillReferenced.map((s) => s.avatar));
+      for (const oldPath of oldPathsToCheck) {
+        if (!inUse.has(oldPath)) {
+          removeAvatarFileIfLocal(oldPath);
+        }
+      }
+    }
 
     // Invalidate caches for affected teachers (including students:list and grades)
     const distinctUserIds = Array.from(new Set(authorizedStudents.map((s) => s.userId)));

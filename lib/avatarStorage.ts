@@ -1,13 +1,14 @@
 /**
  * Avatar File Storage Utility
  *
- * Offloads Base64 `data:image/...` avatars from MySQL (`MediumText`) to the
- * persistent `/public/uploads/avatars` directory (mounted as `uploads_data` volume in Docker).
+ * Stores user/teacher avatars under `/public/uploads/avatars` and stores
+ * student avatars privately outside `/public` (under `.data/private-avatars`)
+ * so student images and identifiers are never exposed as public static files.
  *
- * - Keeps database rows tiny (~45 bytes path instead of 50KB-150KB Base64 blobs)
+ * - Keeps database rows tiny (~45 bytes path/reference instead of 50KB-150KB Base64 blobs)
  * - Gracefully falls back to storing Base64 data URLs when running on read-only
  *   serverless filesystems (e.g., Vercel / AWS Lambda)
- * - Supports reading & serving both disk-stored avatars and legacy Base64 data URLs
+ * - Supports reading & deleting both private student avatars and legacy `/uploads/avatars/` paths
  */
 
 import fs from 'fs';
@@ -16,9 +17,14 @@ import crypto from 'crypto';
 
 const DATA_URI_REGEX = /^data:(image\/(webp|jpeg|png|gif));base64,([A-Za-z0-9+/=]+)$/;
 const AVATAR_UPLOAD_REL_DIR = '/uploads/avatars';
+const PRIVATE_AVATAR_PREFIX = 'private-avatar:';
 
 function getAvatarDir(): string {
   return path.join(process.cwd(), 'public', 'uploads', 'avatars');
+}
+
+function getPrivateAvatarDir(): string {
+  return path.join(process.cwd(), '.data', 'private-avatars');
 }
 
 function isServerlessReadOnlyFs(): boolean {
@@ -26,8 +32,19 @@ function isServerlessReadOnlyFs(): boolean {
 }
 
 /**
- * Checks whether an avatar string is a stored file path (`/uploads/avatars/...`)
- * or a legacy Base64 `data:image/...` URI, and returns the public/API URL to serve it.
+ * Returns true if the stored avatar value references a locally persisted disk file
+ * (either private `.data/private-avatars` or legacy `/uploads/avatars/`).
+ */
+export function isStoredLocalAvatar(avatar: string | null | undefined): boolean {
+  return Boolean(
+    avatar &&
+      (avatar.startsWith(PRIVATE_AVATAR_PREFIX) || avatar.startsWith(`${AVATAR_UPLOAD_REL_DIR}/`))
+  );
+}
+
+/**
+ * Checks whether an avatar string is a stored file reference or a legacy Base64 `data:image/...` URI,
+ * and returns the auth-protected API URL (`/api/students/:id/avatar`) to serve it.
  */
 export function resolveStudentAvatarUrl(
   studentId: number,
@@ -35,23 +52,36 @@ export function resolveStudentAvatarUrl(
   updatedAt?: Date | null
 ): string | null {
   if (!avatar) return null;
-  if (avatar.startsWith('data:image/') || avatar.startsWith('/uploads/avatars/')) {
+  if (avatar.startsWith('data:image/') || isStoredLocalAvatar(avatar)) {
     const version = updatedAt ? updatedAt.getTime() : 0;
     return `/api/students/${studentId}/avatar?v=${version}`;
   }
   return avatar;
 }
 
+export interface PersistAvatarOptions {
+  previousAvatar?: string | null;
+  /** When true, stores outside `/public` under `.data/private-avatars` with an opaque filename */
+  isPrivate?: boolean;
+}
+
 /**
- * Saves a Base64 `data:image/...` string to `/public/uploads/avatars/<prefix>-<hash>.<ext>`.
- * Returns the relative path `/uploads/avatars/...` on success, or falls back to the
- * original `dataUri` if running in a read-only serverless environment.
+ * Saves a Base64 `data:image/...` string to disk.
+ * When `isPrivate` is true, writes to `.data/private-avatars` using an opaque filename
+ * (never containing student codes or PII) and returns `private-avatar:<filename>`.
+ * Otherwise writes to `/public/uploads/avatars/<prefix>-<hash>.<ext>`.
  */
 export function persistAvatarDataUri(
   dataUri: string | null | undefined,
   prefix = 'avatar',
-  previousAvatar?: string | null
+  previousOrOptions?: string | null | PersistAvatarOptions
 ): string | null {
+  const options: PersistAvatarOptions =
+    typeof previousOrOptions === 'object' && previousOrOptions !== null
+      ? previousOrOptions
+      : { previousAvatar: previousOrOptions };
+  const { previousAvatar, isPrivate = false } = options;
+
   if (!dataUri) {
     removeAvatarFileIfLocal(previousAvatar);
     return null;
@@ -73,42 +103,58 @@ export function persistAvatarDataUri(
     const base64Data = match[3];
     const buffer = Buffer.from(base64Data, 'base64');
     const hash = crypto.createHash('sha1').update(buffer).digest('hex').slice(0, 16);
-    const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, '');
-    const fileName = `${safePrefix}-${hash}.${ext}`;
-    const dir = getAvatarDir();
 
+    const dir = isPrivate ? getPrivateAvatarDir() : getAvatarDir();
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
+
+    const fileName = isPrivate
+      ? `st-${crypto.randomBytes(8).toString('hex')}-${hash}.${ext}`
+      : `${prefix.replace(/[^a-zA-Z0-9_-]/g, '')}-${hash}.${ext}`;
 
     const filePath = path.join(dir, fileName);
     if (!fs.existsSync(filePath)) {
       fs.writeFileSync(filePath, buffer);
     }
 
-    const newRelPath = `${AVATAR_UPLOAD_REL_DIR}/${fileName}`;
-    if (previousAvatar && previousAvatar !== newRelPath) {
+    const newRef = isPrivate ? `${PRIVATE_AVATAR_PREFIX}${fileName}` : `${AVATAR_UPLOAD_REL_DIR}/${fileName}`;
+    if (previousAvatar && previousAvatar !== newRef) {
       removeAvatarFileIfLocal(previousAvatar);
     }
 
-    return newRelPath;
+    return newRef;
   } catch (err) {
     console.warn('[AvatarStorage] Disk write unavailable, falling back to inline data URI:', err);
     return trimmed;
   }
 }
 
+function resolveDiskAvatarFile(avatarPath: string | null | undefined): string | null {
+  if (!avatarPath) return null;
+  if (avatarPath.startsWith(PRIVATE_AVATAR_PREFIX)) {
+    const fileName = path.basename(avatarPath.slice(PRIVATE_AVATAR_PREFIX.length));
+    if (!fileName || fileName === '.' || fileName === '..') return null;
+    return path.join(getPrivateAvatarDir(), fileName);
+  }
+  if (avatarPath.startsWith(`${AVATAR_UPLOAD_REL_DIR}/`)) {
+    const fileName = path.basename(avatarPath);
+    if (!fileName || fileName === '.' || fileName === '..') return null;
+    return path.join(getAvatarDir(), fileName);
+  }
+  return null;
+}
+
 /**
- * Deletes an old local avatar file from `/public/uploads/avatars` if it exists.
+ * Deletes an old local avatar file from private or public disk storage if it exists.
  */
 export function removeAvatarFileIfLocal(avatarPath: string | null | undefined): void {
-  if (!avatarPath || !avatarPath.startsWith(`${AVATAR_UPLOAD_REL_DIR}/`)) return;
+  if (!isStoredLocalAvatar(avatarPath)) return;
   if (isServerlessReadOnlyFs()) return;
 
   try {
-    const fileName = path.basename(avatarPath);
-    const fullPath = path.join(getAvatarDir(), fileName);
-    if (fs.existsSync(fullPath)) {
+    const fullPath = resolveDiskAvatarFile(avatarPath);
+    if (fullPath && fs.existsSync(fullPath)) {
       fs.unlinkSync(fullPath);
     }
   } catch {
@@ -117,7 +163,7 @@ export function removeAvatarFileIfLocal(avatarPath: string | null | undefined): 
 }
 
 /**
- * Reads an avatar (either from `/uploads/avatars/...` on disk or a legacy `data:image/...` string)
+ * Reads an avatar (private disk file, legacy `/uploads/avatars/...`, or Base64 `data:image/...`)
  * and returns `{ buffer, contentType, etag }` for binary HTTP responses.
  */
 export function readAvatarBinary(
@@ -125,15 +171,14 @@ export function readAvatarBinary(
 ): { buffer: Buffer; contentType: string; etag: string } | null {
   if (!avatar) return null;
 
-  // 1. Disk-stored file in /public/uploads/avatars/
-  if (avatar.startsWith(`${AVATAR_UPLOAD_REL_DIR}/`)) {
+  // 1. Disk-stored file (private student avatar or legacy /public/uploads/avatars/)
+  const fullPath = resolveDiskAvatarFile(avatar);
+  if (fullPath) {
     try {
-      const fileName = path.basename(avatar);
-      const fullPath = path.join(getAvatarDir(), fileName);
       if (!fs.existsSync(fullPath)) return null;
 
       const buffer = fs.readFileSync(fullPath);
-      const ext = path.extname(fileName).toLowerCase();
+      const ext = path.extname(fullPath).toLowerCase();
       const contentType =
         ext === '.webp'
           ? 'image/webp'

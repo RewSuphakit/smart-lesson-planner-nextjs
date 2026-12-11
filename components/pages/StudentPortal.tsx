@@ -31,7 +31,7 @@ import { compressImageFile } from '@/lib/avatarCompression';
 interface StudentInfo {
   id: number;
   name: string;
-  student_code: string;
+  student_code?: string;
   grade_level: string | null;
   avatar?: string | null;
 }
@@ -140,7 +140,6 @@ export default function StudentPortal() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<PortalData | null>(null);
-  const [recentCodes, setRecentCodes] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<'assignments' | 'attendance'>('assignments');
   const [selectedClassroomId, setSelectedClassroomId] = useState<number | null>(null);
   const [assignmentFilter, setAssignmentFilter] = useState<'all' | 'missing' | 'submitted'>('all');
@@ -149,28 +148,14 @@ export default function StudentPortal() {
   const verifyNameRef = React.useRef<HTMLInputElement>(null);
   const classroomCacheRef = React.useRef<Map<number, PortalData>>(new Map());
 
-  // Load recently searched student codes
+  // Purge any legacy cached student codes in localStorage to protect student privacy on shared devices
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('slp_recent_student_codes');
-      if (saved) {
-        setRecentCodes(JSON.parse(saved));
-      }
+      localStorage.removeItem('slp_recent_student_codes');
     } catch {
       // ignore
     }
   }, []);
-
-  const saveRecentCode = (code: string) => {
-    try {
-      const filtered = recentCodes.filter((c) => c !== code);
-      const updated = [code, ...filtered].slice(0, 4);
-      setRecentCodes(updated);
-      localStorage.setItem('slp_recent_student_codes', JSON.stringify(updated));
-    } catch {
-      // ignore
-    }
-  };
 
   const fetchStudentData = async (code: string, classroomId?: number, verifyName?: string) => {
     const trimmed = code.trim();
@@ -188,15 +173,15 @@ export default function StudentPortal() {
     setError(null);
 
     try {
-      let url = `/api/portal/student?code=${encodeURIComponent(trimmed)}`;
-      if (trimmedVerify) {
-        url += `&verify_name=${encodeURIComponent(trimmedVerify)}`;
-      }
-      if (classroomId) {
-        url += `&classroom_id=${classroomId}`;
-      }
-
-      const res = await fetch(url);
+      const res = await fetch('/api/portal/student', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: trimmed,
+          ...(trimmedVerify ? { verify_name: trimmedVerify } : {}),
+          ...(classroomId ? { classroom_id: classroomId } : {}),
+        }),
+      });
       const json = await res.json();
 
       if (!res.ok) {
@@ -208,7 +193,6 @@ export default function StudentPortal() {
         }
       } else {
         setData(json);
-        saveRecentCode(trimmed);
         if (json.classroom?.id) {
           setSelectedClassroomId(json.classroom.id);
           // Never cache locked classrooms so a re-opened subject is picked up immediately
@@ -254,6 +238,10 @@ export default function StudentPortal() {
     setData(null);
     setError(null);
     setSelectedClassroomId(null);
+    setStudentCodeInput('');
+    setVerifyNameInput('');
+    // Clear server portal_session cookie so shared devices cannot reuse previous session
+    fetch('/api/portal/student', { method: 'DELETE' }).catch(() => {});
   };
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -275,7 +263,7 @@ export default function StudentPortal() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          student_code: data.student.student_code,
+          student_code: data.student.student_code || studentCodeInput.trim(),
           avatar: compressed,
         }),
       });
@@ -328,7 +316,7 @@ export default function StudentPortal() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          student_code: data.student.student_code,
+          student_code: data.student.student_code || studentCodeInput.trim(),
           remove_avatar: true,
           avatar: null,
         }),
@@ -490,37 +478,6 @@ export default function StudentPortal() {
               </div>
             )}
 
-            {/* Recent Searches */}
-            {recentCodes.length > 0 && (
-              <div className="mt-6 pt-6 border-t border-slate-200/80 text-left">
-                <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium mb-2.5">
-                  <Clock className="w-3.5 h-3.5 text-slate-400" />
-                  <span>ค้นหาล่าสุด:</span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {recentCodes.map((code) => (
-                    <button
-                      key={code}
-                      onClick={() => {
-                        classroomCacheRef.current.clear();
-                        setSelectedClassroomId(null);
-                        setStudentCodeInput(code);
-                        if (verifyNameInput.trim().length >= 2) {
-                          fetchStudentData(code, undefined, verifyNameInput);
-                        } else {
-                          setError(null);
-                          verifyNameRef.current?.focus();
-                        }
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/50 text-xs font-mono text-slate-700 hover:text-indigo-600 transition-colors shadow-xs"
-                    >
-                      {code}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
             {/* Security / Help Note */}
             <div className="mt-10 p-4 rounded-2xl bg-slate-100/60 border border-slate-200/60 text-center text-xs text-slate-500">
               <ShieldCheck className="w-4 h-4 text-emerald-500 inline-block mr-1 -mt-0.5" />
@@ -567,9 +524,11 @@ export default function StudentPortal() {
                     <h2 className="text-lg sm:text-xl font-bold text-slate-800">
                       {data.student.name}
                     </h2>
-                    <span className="font-mono text-xs px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-600 font-medium border border-slate-200">
-                      รหัส {data.student.student_code}
-                    </span>
+                    {data.student.student_code && (
+                      <span className="font-mono text-xs px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-600 font-medium border border-slate-200">
+                        รหัส {data.student.student_code}
+                      </span>
+                    )}
                     {data.student.grade_level && (
                       <span className="text-xs px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-600 font-medium">
                         {data.student.grade_level}

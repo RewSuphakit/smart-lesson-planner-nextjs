@@ -49,7 +49,7 @@ export const POST = withAuth(async (request, user) => {
 
   const data = (students as StudentBulkInput[])
     .filter((s) => s && typeof s.name === 'string' && s.name.trim().length > 0)
-    .map((s, idx) => ({
+    .map((s) => ({
       userId: user.id,
       name: s.name.trim(),
       studentCode: s.student_code ? String(s.student_code).trim() : null,
@@ -57,7 +57,7 @@ export const POST = withAuth(async (request, user) => {
       branch: s.branch ? normalizeBranchDisplay(s.branch) || null : null,
       email: s.email ? String(s.email).trim() : null,
       classroomId: s.classroom_id ? Number(s.classroom_id) : null,
-      avatar: s.avatar ? persistAvatarDataUri(s.avatar, `student-bulk-${user.id}-${idx}`) : null,
+      avatar: s.avatar ? persistAvatarDataUri(s.avatar, 'student', { isPrivate: true }) : null,
     }));
 
   if (data.length === 0) {

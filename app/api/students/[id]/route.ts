@@ -5,7 +5,7 @@ import { invalidateCache, userCacheKey } from '@/lib/cache';
 import { formatStudentListItem } from '@/lib/formatters';
 import { normalizeGradeLevel, normalizeBranchDisplay } from '@/lib/studentSections';
 import { sanitizeExamScore, sanitizeFinalExamPayload } from '@/lib/sanitize';
-import { persistAvatarDataUri, removeAvatarFileIfLocal, resolveStudentAvatarUrl } from '@/lib/avatarStorage';
+import { persistAvatarDataUri, removeAvatarFileIfLocal, resolveStudentAvatarUrl, isStoredLocalAvatar } from '@/lib/avatarStorage';
 
 export const GET = withAuth<{ id: string }>(async (request, user, { params }) => {
   const { id } = await params;
@@ -83,7 +83,7 @@ export const PUT = withAuth<{ id: string }>(async (request, user, { params }) =>
   }
 
   const canSafelyRemoveOldAvatar = async (oldAvatar?: string | null) => {
-    if (!oldAvatar || !oldAvatar.startsWith('/uploads/avatars/')) return false;
+    if (!isStoredLocalAvatar(oldAvatar)) return false;
     const otherRefs = await prisma.student.count({
       where: { avatar: oldAvatar, id: { not: numericId } },
     });
@@ -148,12 +148,15 @@ export const PUT = withAuth<{ id: string }>(async (request, user, { params }) =>
         } else if (val && String(val).trim()) {
           val = String(val).trim();
           // Ignore avatar endpoint URLs echoed back by list responses; enforce size cap
-          if (val.startsWith('/api/students/') || val.startsWith('/uploads/avatars/')) continue;
+          if (val.startsWith('/api/students/') || isStoredLocalAvatar(val)) continue;
           if (val.length > 150_000) {
             return NextResponse.json({ message: 'Avatar is too large' }, { status: 400 });
           }
           const isUnshared = await canSafelyRemoveOldAvatar(student.avatar);
-          val = persistAvatarDataUri(val, `student-${numericId}`, isUnshared ? student.avatar : null);
+          val = persistAvatarDataUri(val, 'student', {
+            previousAvatar: isUnshared ? student.avatar : null,
+            isPrivate: true,
+          });
         } else {
           // Keep existing avatar if not explicitly set or removed
           continue;
@@ -193,7 +196,7 @@ export const DELETE = withAuth<{ id: string }>(async (request, user, { params })
   if (!student) return NextResponse.json({ message: 'ไม่พบข้อมูลนักเรียนหรือไม่มีสิทธิ์เข้าถึง' }, { status: 404 });
 
   await prisma.student.delete({ where: { id: numericId } });
-  if (student.avatar && student.avatar.startsWith('/uploads/avatars/')) {
+  if (isStoredLocalAvatar(student.avatar)) {
     const otherRefs = await prisma.student.count({
       where: { avatar: student.avatar },
     });

@@ -82,6 +82,19 @@ function isValidJwt(token: string): boolean {
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  const isPublicPath = PUBLIC_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));
+  const rawToken = request.cookies.get('token')?.value;
+  const hasExpiredOrInvalidToken = Boolean(rawToken && !isValidJwt(rawToken));
+  const isValidToken = Boolean(rawToken && !hasExpiredOrInvalidToken);
+
+  // Block direct unauthenticated access to any legacy student avatar files left in /public/uploads/avatars/
+  if (
+    (pathname.startsWith('/uploads/avatars/portal-') || pathname.startsWith('/uploads/avatars/student-')) &&
+    !isValidToken
+  ) {
+    return NextResponse.json({ message: 'Unauthorized' }, { status: 403 });
+  }
+
   // Allow public static assets, PWA manifest, service worker, and next internal requests
   if (
     pathname.startsWith('/_next') ||
@@ -96,11 +109,6 @@ export function proxy(request: NextRequest) {
   ) {
     return NextResponse.next();
   }
-
-  const isPublicPath = PUBLIC_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));
-  const rawToken = request.cookies.get('token')?.value;
-  const hasExpiredOrInvalidToken = Boolean(rawToken && !isValidJwt(rawToken));
-  const isValidToken = Boolean(rawToken && !hasExpiredOrInvalidToken);
 
   // If user is not authenticated (missing or expired token) and tries to access protected web pages
   if (!isValidToken && !isPublicPath && !pathname.startsWith('/api/')) {

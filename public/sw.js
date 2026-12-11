@@ -1,11 +1,21 @@
 // Smart Lesson Planner — Service Worker (PWA & Offline Support)
-const CACHE_NAME = 'smart-planner-v2';
+const CACHE_NAME = 'smart-planner-v3';
 const STATIC_ASSETS = [
-  '/',
   '/favicon.ico',
   '/icon.png',
   '/logo.png',
 ];
+
+// Allow client (e.g. logout) to purge cached assets cleanly
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'CLEAR_CACHE') {
+    event.waitUntil(
+      caches.keys().then((cacheNames) =>
+        Promise.all(cacheNames.map((name) => caches.delete(name)))
+      )
+    );
+  }
+});
 
 // Install: Pre-cache core app shell
 self.addEventListener('install', (event) => {
@@ -121,32 +131,21 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 5. HTML Page Navigation: Network First with Cache Fallback
+  // 5. HTML Page Navigation: Network First (never cache authenticated/student HTML pages for PDPA compliance)
   if (request.mode === 'navigate') {
     event.respondWith(
       (async () => {
         try {
-          const networkResponse = await fetch(request);
-          if (networkResponse && networkResponse.status === 200) {
-            const responseToCache = networkResponse.clone();
-            const cache = await caches.open(CACHE_NAME);
-            cache.put(request, responseToCache);
-          }
-          return networkResponse;
+          return await fetch(request);
         } catch {
-          const cachedResponse = await caches.match(request);
-          if (cachedResponse) {
-            return cachedResponse;
-          }
-          const rootCache = await caches.match('/');
-          if (rootCache) {
-            return rootCache;
-          }
-          return new Response('Offline', {
-            status: 503,
-            statusText: 'Service Unavailable',
-            headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-          });
+          return new Response(
+            '<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>ออฟไลน์</title></head><body style="font-family:sans-serif;text-align:center;padding:3rem;color:#334155"><h2>ไม่มีการเชื่อมต่ออินเทอร์เน็ต</h2><p>กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่อีกครั้ง</p></body></html>',
+            {
+              status: 503,
+              statusText: 'Service Unavailable',
+              headers: { 'Content-Type': 'text/html; charset=utf-8' },
+            }
+          );
         }
       })()
     );

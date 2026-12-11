@@ -16,13 +16,21 @@ export async function GET(request: NextRequest) {
   try {
     const user = requireAuth(request);
     const { searchParams } = new URL(request.url);
-    const classroomId = searchParams.get('classroom_id');
+    const classroomIdParam = searchParams.get('classroom_id');
+    let parsedClassroomId: number | undefined;
+    if (classroomIdParam !== null) {
+      const n = Number(classroomIdParam);
+      if (!Number.isInteger(n) || n <= 0) {
+        return NextResponse.json({ message: 'classroom_id ไม่ถูกต้อง' }, { status: 400 });
+      }
+      parsedClassroomId = n;
+    }
 
     // Get this teacher's students
     const teacherStudents = await prisma.student.findMany({
       where: {
         userId: user.id,
-        ...(classroomId ? { classroomId: parseInt(classroomId, 10) } : {}),
+        ...(parsedClassroomId ? { classroomId: parsedClassroomId } : {}),
       },
       select: {
         id: true,
@@ -79,9 +87,13 @@ export async function GET(request: NextRequest) {
       const s =
         (b.classroomId ? studentByClassAndCode.get(`${b.classroomId}_${b.studentCode}`) : undefined) ||
         studentByCode.get(b.studentCode);
+      const maskedLineUserId =
+        b.lineUserId.length > 8
+          ? `${b.lineUserId.slice(0, 4)}***${b.lineUserId.slice(-4)}`
+          : '***';
       return {
         id: b.id,
-        lineUserId: b.lineUserId,
+        lineUserId: maskedLineUserId,
         studentCode: b.studentCode,
         studentName: s?.name || 'ไม่พบชื่อ',
         classroomId: b.classroomId || s?.classroomId || null,
@@ -161,7 +173,10 @@ export async function DELETE(request: NextRequest) {
     }
 
     if (id) {
-      const bindingId = parseInt(id, 10);
+      const bindingId = Number(id);
+      if (!Number.isInteger(bindingId) || bindingId <= 0) {
+        return NextResponse.json({ message: 'id ไม่ถูกต้อง' }, { status: 400 });
+      }
       const binding = await prisma.lineBinding.findUnique({
         where: { id: bindingId },
       });
