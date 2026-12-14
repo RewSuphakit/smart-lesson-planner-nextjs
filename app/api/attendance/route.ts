@@ -80,6 +80,12 @@ export const POST = withAuth(async (request, user) => {
     if (!result.success) {
       return NextResponse.json({ message: result.message }, { status: result.status });
     }
+    if (result.conflicts && result.conflicts.length > 0) {
+      return NextResponse.json({
+        message: 'Attendance marked with conflicts',
+        conflicts: result.conflicts,
+      });
+    }
     return NextResponse.json({ message: 'Attendance marked' });
   }
 
@@ -91,6 +97,12 @@ export const POST = withAuth(async (request, user) => {
   const result = await processSingleAttendance(user.id, singleValidation.data);
   if (!result.success) {
     return NextResponse.json({ message: result.message }, { status: result.status });
+  }
+  if (result.conflicts && result.conflicts.length > 0) {
+    return NextResponse.json({
+      message: 'Attendance marked with conflicts',
+      conflicts: result.conflicts,
+    });
   }
   return NextResponse.json({ message: 'Attendance marked' });
 }, 'Failed to mark attendance');

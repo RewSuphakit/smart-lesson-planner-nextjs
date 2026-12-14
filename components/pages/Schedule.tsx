@@ -32,8 +32,14 @@ export interface ScheduleClassroomOption {
 
 export default function Schedule({
   initialClassrooms,
+  initialTimetable,
 }: {
   initialClassrooms?: ScheduleClassroomOption[];
+  initialTimetable?: {
+    semesterId?: number | null;
+    entries: TimetableEntry[];
+    summary: TimetableSummaryItem[];
+  };
 } = {}) {
   const queryClient = useQueryClient();
   const { activeSemester } = useSemester();
@@ -112,6 +118,10 @@ export default function Schedule({
   });
 
   // ─── Query: ดึงข้อมูลตารางเรียนรายสัปดาห์ (Timetable) ───
+  const isInitialTimetableMatch =
+    Boolean(initialTimetable) &&
+    (!activeSemester?.id || initialTimetable?.semesterId === activeSemester.id);
+
   const { data: timetableData = { entries: [], summary: [] }, isLoading: loadingTimetable } = useQuery<{
     entries: TimetableEntry[];
     summary: TimetableSummaryItem[];
@@ -126,6 +136,10 @@ export default function Schedule({
         summary: Array.isArray(data.summary) ? data.summary : [],
       };
     },
+    initialData: isInitialTimetableMatch && initialTimetable
+      ? { entries: initialTimetable.entries, summary: initialTimetable.summary }
+      : undefined,
+    staleTime: 60 * 1000,
   });
 
   const rawEntries = (timetableData as { entries?: TimetableEntry[] })?.entries;

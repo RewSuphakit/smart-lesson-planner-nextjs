@@ -1,10 +1,9 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { withAuth } from '@/lib/apiHandler';
-import { invalidateCache, userCacheKey } from '@/lib/cache';
+import { invalidateStudentCaches } from '@/lib/studentService';
 
 export const PUT = withAuth(async (request, user) => {
-
   const body = await request.json().catch(() => null);
   const { studentIds, classroomId } = body || {};
 
@@ -25,34 +24,39 @@ export const PUT = withAuth(async (request, user) => {
     if (!Number.isInteger(resolvedClassroomId) || resolvedClassroomId <= 0) {
       return NextResponse.json({ message: 'Invalid target classroom ID' }, { status: 400 });
     }
-    const ownedClassroom = await prisma.classroom.findFirst({
-      where: { id: resolvedClassroomId, userId: user.id },
-    });
-    if (!ownedClassroom) {
-      return NextResponse.json({ message: 'Target classroom not found or unauthorized' }, { status: 403 });
-    }
   }
 
-  // Verify students belong to user before updating
-  const updateResult = await prisma.student.updateMany({
-    where: {
-      id: { in: validStudentIds },
-      userId: user.id,
-    },
-    data: {
-      classroomId: resolvedClassroomId,
-    },
+  const txResult = await prisma.$transaction(async (tx) => {
+    if (resolvedClassroomId !== null) {
+      const ownedClassroom = await tx.classroom.findFirst({
+        where: { id: resolvedClassroomId, userId: user.id },
+        select: { id: true },
+      });
+      if (!ownedClassroom) {
+        return { unauthorized: true as const, count: 0 };
+      }
+    }
+
+    const updateResult = await tx.student.updateMany({
+      where: {
+        id: { in: validStudentIds },
+        userId: user.id,
+      },
+      data: {
+        classroomId: resolvedClassroomId,
+      },
+    });
+    return { unauthorized: false as const, count: updateResult.count };
   });
 
-  invalidateCache(userCacheKey(user.id, 'students'));
-  invalidateCache(userCacheKey(user.id, 'grades'));
-  invalidateCache(userCacheKey(user.id, 'scores'));
-  invalidateCache(userCacheKey(user.id, 'classrooms'));
-  invalidateCache(userCacheKey(user.id, 'dashboard'));
-  invalidateCache(userCacheKey(user.id, 'attendance'));
+  if (txResult.unauthorized) {
+    return NextResponse.json({ message: 'Target classroom not found or unauthorized' }, { status: 403 });
+  }
+
+  invalidateStudentCaches(user.id);
 
   return NextResponse.json({
-    message: `ย้ายนักเรียนสำเร็จ ${updateResult.count} คน`,
-    count: updateResult.count
+    message: `ย้ายนักเรียนสำเร็จ ${txResult.count} คน`,
+    count: txResult.count,
   });
 }, 'Failed to update classrooms');

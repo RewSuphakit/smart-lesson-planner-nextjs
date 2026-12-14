@@ -1,10 +1,20 @@
 import AttendancePage from '@/components/pages/Attendance';
-import { getServerSession, getServerClassrooms } from '@/lib/server-session';
-import type { Classroom } from '@/components/pages/attendance/types';
+import { getServerSession, getServerClassrooms, getServerTimetable } from '@/lib/server-session';
+import type { Classroom, TimetableEntry } from '@/components/pages/attendance/types';
 
 export default async function AttendanceRoutePage() {
   const { user } = await getServerSession();
-  const initialClassrooms = user ? ((await getServerClassrooms(user.id)) as unknown as Classroom[]) : [];
+  const [initialClassrooms, initialTimetable] = user
+    ? await Promise.all([
+        getServerClassrooms(user.id) as Promise<unknown> as Promise<Classroom[]>,
+        getServerTimetable(user.id),
+      ])
+    : [[], null];
 
-  return <AttendancePage initialClassrooms={initialClassrooms} />;
+  return (
+    <AttendancePage
+      initialClassrooms={initialClassrooms}
+      initialTimetableEntries={(initialTimetable?.entries as unknown as TimetableEntry[]) ?? []}
+    />
+  );
 }

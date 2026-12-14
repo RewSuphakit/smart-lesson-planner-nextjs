@@ -12,10 +12,21 @@ export interface AttendanceRecordInput {
   classroom_id: number;
   date: string;
   status: AttendanceStatus;
+  client_timestamp?: number;
+}
+
+export interface AttendanceConflict {
+  student_id: number;
+  classroom_id: number;
+  date: string;
+  client_status: AttendanceStatus;
+  server_status: AttendanceStatus;
+  client_timestamp: number;
+  server_updated_at: string;
 }
 
 export type ServiceResult<T = void> =
-  | ({ success: true } & (T extends void ? object : { data: T }))
+  | ({ success: true; conflicts?: AttendanceConflict[] } & (T extends void ? object : { data: T }))
   | { success: false; status: number; message: string };
 
 /**
@@ -265,17 +276,30 @@ export async function processBulkAttendance(
     return { success: false, status: 403, message: 'Some students not found or unauthorized' };
   }
 
-  // Deduplicate incoming records by (student_id, classroom_id, date)
-  const dedupedMap = new Map<string, { studentId: number; classroomId: number; date: Date; status: AttendanceStatus }>();
+  // Deduplicate incoming records by (student_id, classroom_id, date), keeping the latest client_timestamp
+  const dedupedMap = new Map<
+    string,
+    { studentId: number; classroomId: number; date: Date; dateIso: string; status: AttendanceStatus; clientTimestamp?: number }
+  >();
   for (const r of records) {
     const parsedDate = normalizeAttendanceDate(r.date);
     const dateIso = parsedDate.toISOString().split('T')[0];
     const key = `${r.student_id}_${r.classroom_id}_${dateIso}`;
+    const existingEntry = dedupedMap.get(key);
+    if (
+      existingEntry?.clientTimestamp !== undefined &&
+      r.client_timestamp !== undefined &&
+      existingEntry.clientTimestamp > r.client_timestamp
+    ) {
+      continue;
+    }
     dedupedMap.set(key, {
       studentId: r.student_id,
       classroomId: r.classroom_id,
       date: parsedDate,
+      dateIso,
       status: r.status,
+      clientTimestamp: r.client_timestamp,
     });
   }
   const dedupedList = Array.from(dedupedMap.values());
@@ -288,22 +312,43 @@ export async function processBulkAttendance(
       // Dedupe by timestamp (Set of Date objects would compare by reference)
       date: { in: Array.from(new Set(dedupedList.map(r => r.date.getTime()))).map(t => new Date(t)) },
     },
-    select: { id: true, studentId: true, classroomId: true, date: true, status: true },
+    select: { id: true, studentId: true, classroomId: true, date: true, status: true, updatedAt: true },
   });
 
-  const existingMap = new Map<string, { id: number; status: string }>();
+  const existingMap = new Map<string, { id: number; status: AttendanceStatus; updatedAt?: Date }>();
   for (const ea of existingAttendance) {
     const key = `${ea.studentId}_${ea.classroomId}_${ea.date.toISOString().split('T')[0]}`;
-    existingMap.set(key, { id: ea.id, status: ea.status });
+    existingMap.set(key, { id: ea.id, status: ea.status as AttendanceStatus, updatedAt: ea.updatedAt });
   }
 
   const creates: Array<{ studentId: number; classroomId: number; date: Date; status: AttendanceStatus }> = [];
   const updates: Array<{ id: number; status: AttendanceStatus }> = [];
+  const conflicts: AttendanceConflict[] = [];
 
   for (const item of dedupedList) {
-    const key = `${item.studentId}_${item.classroomId}_${item.date.toISOString().split('T')[0]}`;
+    const key = `${item.studentId}_${item.classroomId}_${item.dateIso}`;
     const existing = existingMap.get(key);
     if (existing) {
+      // Last-Write-Wins check when offline client_timestamp is provided
+      if (
+        item.clientTimestamp !== undefined &&
+        existing.updatedAt instanceof Date &&
+        existing.updatedAt.getTime() > item.clientTimestamp
+      ) {
+        if (existing.status !== item.status) {
+          conflicts.push({
+            student_id: item.studentId,
+            classroom_id: item.classroomId,
+            date: item.dateIso,
+            client_status: item.status,
+            server_status: existing.status,
+            client_timestamp: item.clientTimestamp,
+            server_updated_at: existing.updatedAt.toISOString(),
+          });
+        }
+        continue;
+      }
+
       // Only update if status has actually changed to save DB writes
       if (existing.status !== item.status) {
         updates.push({ id: existing.id, status: item.status });
@@ -343,7 +388,7 @@ export async function processBulkAttendance(
   }
 
   invalidateAttendanceCaches(userId);
-  return { success: true };
+  return conflicts.length > 0 ? { success: true, conflicts } : { success: true };
 }
 
 /**
@@ -368,6 +413,43 @@ export async function processSingleAttendance(
   ]);
   if (!classroom) return { success: false, status: 404, message: 'Classroom not found or unauthorized' };
   if (!student) return { success: false, status: 404, message: 'Student not found or unauthorized' };
+
+  if (record.client_timestamp !== undefined && prisma.attendance.findUnique) {
+    const existing = await prisma.attendance.findUnique({
+      where: {
+        studentId_classroomId_date: {
+          studentId: record.student_id,
+          classroomId: record.classroom_id,
+          date: parsedDate,
+        },
+      },
+      select: { status: true, updatedAt: true },
+    });
+
+    if (
+      existing &&
+      existing.updatedAt instanceof Date &&
+      existing.updatedAt.getTime() > record.client_timestamp
+    ) {
+      if (existing.status !== record.status) {
+        return {
+          success: true,
+          conflicts: [
+            {
+              student_id: record.student_id,
+              classroom_id: record.classroom_id,
+              date: parsedDate.toISOString().split('T')[0],
+              client_status: record.status,
+              server_status: existing.status as AttendanceStatus,
+              client_timestamp: record.client_timestamp,
+              server_updated_at: existing.updatedAt.toISOString(),
+            },
+          ],
+        };
+      }
+      return { success: true };
+    }
+  }
 
   try {
     await prisma.attendance.upsert({

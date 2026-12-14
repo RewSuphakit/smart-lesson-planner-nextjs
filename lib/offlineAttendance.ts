@@ -12,6 +12,16 @@ export interface OfflineAttendanceRecord {
   timestamp: number;
 }
 
+export interface OfflineSyncConflict {
+  student_id: number;
+  classroom_id: number;
+  date: string;
+  client_status: string;
+  server_status: string;
+  client_timestamp: number;
+  server_updated_at: string;
+}
+
 const QUEUE_STORAGE_KEY = 'smart_planner_offline_attendance_queue';
 const ROSTER_CACHE_PREFIX = 'smart_planner_roster_';
 const ATT_STATE_CACHE_PREFIX = 'smart_planner_att_state_';
@@ -258,30 +268,42 @@ export function getCachedAttendanceState(
 }
 
 /**
- * ซิงค์รายการค้างในคิวขึ้นเซิร์ฟเวอร์
+ * ซิงค์รายการค้างในคิวขึ้นเซิร์ฟเวอร์ พร้อมส่ง client_timestamp เพื่อตรวจสอบ Conflict (Last-Write-Wins)
  */
 export async function syncOfflineAttendance(
   apiInstance: { post: (url: string, data: unknown) => Promise<unknown> }
-): Promise<{ success: boolean; syncedCount: number; error?: string }> {
+): Promise<{
+  success: boolean;
+  syncedCount: number;
+  skippedCount?: number;
+  conflicts?: OfflineSyncConflict[];
+  error?: string;
+}> {
   const queue = getOfflinePendingQueue();
   if (queue.length === 0) {
-    return { success: true, syncedCount: 0 };
+    return { success: true, syncedCount: 0, skippedCount: 0, conflicts: [] };
   }
 
-  // แปลงรูปแบบให้ตรงกับ API POST /api/attendance
+  // แปลงรูปแบบให้ตรงกับ API POST /api/attendance พร้อมส่ง client_timestamp
   const records = queue.map(item => ({
     student_id: item.studentId,
     classroom_id: item.classroomId,
     date: item.date,
     status: item.status,
+    client_timestamp: item.timestamp,
   }));
 
   try {
-    await apiInstance.post('/attendance', { records });
-    const syncedCount = queue.length;
-    // ซิงค์สำเร็จ ลบออกจากคิว
+    const response = await apiInstance.post('/attendance', { records }) as {
+      data?: { conflicts?: OfflineSyncConflict[] };
+    } | undefined;
+    const conflicts = Array.isArray(response?.data?.conflicts) ? response.data.conflicts : [];
+    const skippedCount = conflicts.length;
+    const syncedCount = Math.max(0, queue.length - skippedCount);
+
+    // ซิงค์สำเร็จ (รวมถึงรายการที่ server ชนะด้วย Last-Write-Wins) ลบออกจากคิว
     dequeueOfflineAttendance(queue.map(q => q.id));
-    return { success: true, syncedCount };
+    return { success: true, syncedCount, skippedCount, conflicts };
   } catch (err: unknown) {
     const errorMsg = (err as { message?: string })?.message || 'ซิงค์ข้อมูลไม่สำเร็จ';
     console.error('[OfflineAttendance] Sync failed:', err);

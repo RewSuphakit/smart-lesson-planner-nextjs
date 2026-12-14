@@ -55,8 +55,16 @@ export default function OfflineBanner({ onSyncComplete }: { onSyncComplete?: () 
     setIsSyncing(true);
     try {
       const result = await syncOfflineAttendance(api);
-      if (result.success && result.syncedCount > 0) {
-        toast.success(`ซิงค์ข้อมูล ${result.syncedCount} รายการขึ้นระบบเรียบร้อย`, { icon: '☁️' });
+      if (result.success && (result.syncedCount > 0 || (result.conflicts && result.conflicts.length > 0))) {
+        if (result.syncedCount > 0) {
+          toast.success(`ซิงค์ข้อมูล ${result.syncedCount} รายการขึ้นระบบเรียบร้อย`, { icon: '☁️' });
+        }
+        if (result.conflicts && result.conflicts.length > 0) {
+          toast(
+            `ข้าม ${result.conflicts.length} รายการ เนื่องจากมีข้อมูลที่ใหม่กว่าถูกบันทึกจากอุปกรณ์อื่นแล้ว`,
+            { icon: '⚠️', duration: 5000 }
+          );
+        }
         updateQueueCount();
         if (onSyncComplete) onSyncComplete();
       } else if (!result.success) {

@@ -6,8 +6,39 @@ import { getOrSetCache, userCacheKey } from '@/lib/cache';
 import { fetchDashboardData, getEmptyDashboardData, type DashboardData } from '@/lib/dashboard';
 import { getActiveSemesterId } from '@/lib/semester';
 import { formatClassroomResponse, type FormattedClassroom } from '@/lib/formatters';
+import { listStudents } from '@/lib/studentService';
 import type { User } from '@/context/AuthContext';
 import type { Semester } from '@/services/semester';
+
+export interface ServerTimetableEntry {
+  id: number;
+  day_of_week: number;
+  start_period: number;
+  end_period: number;
+  start_time: string | null;
+  end_time: string | null;
+  subject_code: string | null;
+  subject_name: string | null;
+  room: string | null;
+  instructor: string | null;
+  group_name: string | null;
+  hours: number;
+  entry_type: string;
+  color: string | null;
+  classroom_id: number | null;
+}
+
+export interface ServerTimetableSummaryItem {
+  subject_code: string;
+  subject_name: string | null;
+  total_hours: number;
+}
+
+export interface ServerTimetablePayload {
+  semesterId: number | null;
+  entries: ServerTimetableEntry[];
+  summary: ServerTimetableSummaryItem[];
+}
 
 export interface ServerSessionResult {
   user: User | null;
@@ -209,6 +240,108 @@ export async function getServerClassrooms(
   } catch (error) {
     console.error('SSR Classrooms prefetch error:', error);
     return [];
+  }
+}
+
+/**
+ * Server-side Weekly Timetable prefetcher sharing the same 60s memory cache as `/api/timetable`.
+ */
+export async function getServerTimetable(
+  userId: number,
+  targetSemesterId?: number | null
+): Promise<ServerTimetablePayload> {
+  try {
+    let resolvedSemesterId: number | null = targetSemesterId ?? null;
+    if (resolvedSemesterId === null) {
+      resolvedSemesterId = await getActiveSemesterId(userId);
+    }
+
+    const cacheKey = userCacheKey(
+      userId,
+      'timetable',
+      String(resolvedSemesterId ?? 'none')
+    );
+
+    const data = await getOrSetCache(cacheKey, 60, async () => {
+      const where: Record<string, unknown> = { userId };
+      if (resolvedSemesterId) {
+        where.semesterId = resolvedSemesterId;
+      }
+
+      const entries = await withDbRetry(() =>
+        prisma.weeklySchedule.findMany({
+          where,
+          orderBy: [{ dayOfWeek: 'asc' }, { startPeriod: 'asc' }],
+        })
+      );
+
+      const mappedEntries: ServerTimetableEntry[] = entries.map((e) => {
+        const hours = e.startPeriod === 0 ? 0 : (e.endPeriod - e.startPeriod + 1);
+        return {
+          id: e.id,
+          day_of_week: e.dayOfWeek,
+          start_period: e.startPeriod,
+          end_period: e.endPeriod,
+          start_time: e.startTime ? e.startTime.toISOString().split('T')[1].slice(0, 5) : null,
+          end_time: e.endTime ? e.endTime.toISOString().split('T')[1].slice(0, 5) : null,
+          subject_code: e.subjectCode,
+          subject_name: e.subjectName,
+          room: e.room,
+          instructor: e.instructor,
+          group_name: e.groupName,
+          hours,
+          entry_type: e.entryType,
+          color: e.color,
+          classroom_id: e.classroomId,
+        };
+      });
+
+      const summaryMap = new Map<string, ServerTimetableSummaryItem>();
+      mappedEntries.forEach((e) => {
+        if (!e.subject_code) return;
+        const existing = summaryMap.get(e.subject_code);
+        if (!existing) {
+          summaryMap.set(e.subject_code, {
+            subject_code: e.subject_code,
+            subject_name: e.subject_name,
+            total_hours: e.hours,
+          });
+        } else {
+          existing.total_hours += e.hours;
+        }
+      });
+
+      return {
+        entries: mappedEntries,
+        summary: Array.from(summaryMap.values()),
+      };
+    });
+
+    return {
+      semesterId: resolvedSemesterId,
+      entries: data.entries,
+      summary: data.summary,
+    };
+  } catch (error) {
+    console.error('SSR Timetable prefetch error:', error);
+    return { semesterId: null, entries: [], summary: [] };
+  }
+}
+
+/**
+ * Server-side paginated students prefetcher sharing the 45s `students:page` cache.
+ */
+export async function getServerStudentsPage(userId: number) {
+  try {
+    return await listStudents({
+      userId,
+      page: 1,
+      limit: 25,
+      includeAvatar: true,
+    });
+  } catch (error) {
+    console.error('SSR Students prefetch error:', error);
+    return null;
   }
 }
 

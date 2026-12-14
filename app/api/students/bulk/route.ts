@@ -1,12 +1,11 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { withAuth } from '@/lib/apiHandler';
-import { invalidateCache, userCacheKey } from '@/lib/cache';
 import { normalizeGradeLevel, normalizeBranchDisplay } from '@/lib/studentSections';
 import { persistAvatarDataUri } from '@/lib/avatarStorage';
+import { invalidateStudentCaches } from '@/lib/studentService';
 
 export const POST = withAuth(async (request, user) => {
-
   const body = await request.json().catch(() => null);
   const students = body?.students;
 
@@ -32,21 +31,6 @@ export const POST = withAuth(async (request, user) => {
     )
   );
 
-  if (classroomIds.length > 0) {
-    const ownedClassrooms = await prisma.classroom.findMany({
-      where: { id: { in: classroomIds }, userId: user.id },
-      select: { id: true },
-    });
-    const ownedSet = new Set(ownedClassrooms.map((c) => c.id));
-    const hasUnauthorized = classroomIds.some((id) => !ownedSet.has(id));
-    if (hasUnauthorized) {
-      return NextResponse.json(
-        { message: 'One or more classrooms not found or unauthorized' },
-        { status: 403 }
-      );
-    }
-  }
-
   const data = (students as StudentBulkInput[])
     .filter((s) => s && typeof s.name === 'string' && s.name.trim().length > 0)
     .map((s) => ({
@@ -64,19 +48,36 @@ export const POST = withAuth(async (request, user) => {
     return NextResponse.json({ message: 'No valid student records provided' }, { status: 400 });
   }
 
-  const result = await prisma.student.createMany({
-    data,
+  const txResult = await prisma.$transaction(async (tx) => {
+    if (classroomIds.length > 0) {
+      const ownedClassrooms = await tx.classroom.findMany({
+        where: { id: { in: classroomIds }, userId: user.id },
+        select: { id: true },
+      });
+      const ownedSet = new Set(ownedClassrooms.map((c) => c.id));
+      if (classroomIds.some((id) => !ownedSet.has(id))) {
+        return { unauthorized: true as const, count: 0 };
+      }
+    }
+
+    const created = await tx.student.createMany({ data });
+    return { unauthorized: false as const, count: created.count };
   });
 
-  invalidateCache(userCacheKey(user.id, 'students'));
-  invalidateCache(userCacheKey(user.id, 'classrooms'));
-  invalidateCache(userCacheKey(user.id, 'grades'));
-  invalidateCache(userCacheKey(user.id, 'scores'));
-  invalidateCache(userCacheKey(user.id, 'dashboard'));
-  invalidateCache(userCacheKey(user.id, 'attendance'));
+  if (txResult.unauthorized) {
+    return NextResponse.json(
+      { message: 'One or more classrooms not found or unauthorized' },
+      { status: 403 }
+    );
+  }
 
-  return NextResponse.json({
-    message: `นำเข้านักเรียนสำเร็จ ${result.count} คน`,
-    count: result.count,
-  }, { status: 201 });
+  invalidateStudentCaches(user.id);
+
+  return NextResponse.json(
+    {
+      message: `นำเข้านักเรียนสำเร็จ ${txResult.count} คน`,
+      count: txResult.count,
+    },
+    { status: 201 }
+  );
 }, 'Failed to bulk import students');

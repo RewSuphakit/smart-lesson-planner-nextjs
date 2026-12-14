@@ -14,6 +14,7 @@ const { mockPrisma, mockCache } = vi.hoisted(() => {
     },
     attendance: {
       findFirst: vi.fn(),
+      findUnique: vi.fn(),
       findMany: vi.fn(),
       groupBy: vi.fn(),
       createMany: vi.fn(),
@@ -327,6 +328,53 @@ describe('attendanceService', () => {
       expect(mockPrisma.attendance.update).not.toHaveBeenCalledWith(
         expect.objectContaining({ where: { id: 100 } })
       );
+    });
+
+    it('skips overwriting and returns conflict warning when server updatedAt is newer than client_timestamp', async () => {
+      mockPrisma.classroom.findMany.mockResolvedValueOnce([{ id: 1 }]);
+      mockPrisma.student.findMany.mockResolvedValueOnce([
+        { id: 10, classroomId: 1 },
+        { id: 11, classroomId: 1 },
+      ]);
+
+      const d1 = new Date('2026-03-01T00:00:00.000Z');
+      const serverNewer = new Date('2026-03-01T10:00:00.000Z');
+      const serverOlder = new Date('2026-03-01T08:00:00.000Z');
+      const clientTs = new Date('2026-03-01T09:00:00.000Z').getTime();
+
+      mockPrisma.attendance.findMany.mockResolvedValueOnce([
+        { id: 100, studentId: 10, classroomId: 1, date: d1, status: 'late', updatedAt: serverNewer },
+        { id: 101, studentId: 11, classroomId: 1, date: d1, status: 'present', updatedAt: serverOlder },
+      ]);
+
+      const res = await processBulkAttendance(1, [
+        { student_id: 10, classroom_id: 1, date: '2026-03-01', status: 'absent', client_timestamp: clientTs },
+        { student_id: 11, classroom_id: 1, date: '2026-03-01', status: 'absent', client_timestamp: clientTs },
+      ]);
+
+      expect(res.success).toBe(true);
+      if (res.success) {
+        expect(res.conflicts).toEqual([
+          {
+            student_id: 10,
+            classroom_id: 1,
+            date: '2026-03-01',
+            client_status: 'absent',
+            server_status: 'late',
+            client_timestamp: clientTs,
+            server_updated_at: serverNewer.toISOString(),
+          },
+        ]);
+      }
+      // Student 10 (older client write) must NOT overwrite server
+      expect(mockPrisma.attendance.update).not.toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 100 } })
+      );
+      // Student 11 (newer client write) MUST update server
+      expect(mockPrisma.attendance.update).toHaveBeenCalledWith({
+        where: { id: 101 },
+        data: { status: 'absent' },
+      });
     });
   });
 

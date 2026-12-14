@@ -184,6 +184,7 @@ export const RecordAttendanceSchema = z.object({
   classroom_id: z.coerce.number().int().positive('Classroom ID must be a positive integer'),
   date: z.string().refine((d) => !isNaN(Date.parse(d)), 'Invalid date format'),
   status: AttendanceStatusEnum,
+  client_timestamp: z.number().int().positive().optional(),
 });
 
 export const BulkRecordAttendanceSchema = z.object({

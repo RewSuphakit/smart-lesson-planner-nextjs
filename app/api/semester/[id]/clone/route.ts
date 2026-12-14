@@ -53,49 +53,47 @@ export const POST = withAuth<{ id: string }>(async (request, user, { params }) =
     return NextResponse.json({ message: 'ภาคเรียนปลายทางไม่พบ' }, { status: 404 });
   }
 
-  // Check if target semester already has classrooms — warn unless force_overwrite
-  if (!forceOverwrite) {
-    const existingCount = await prisma.classroom.count({
-      where: { semesterId: targetSemesterId, userId: user.id },
+  // Run duplicate check, source read, and cloning atomically in a single transaction
+  const cloneOutcome = await prisma.$transaction(async (tx) => {
+    if (!forceOverwrite) {
+      const existingCount = await tx.classroom.count({
+        where: { semesterId: targetSemesterId, userId: user.id },
+      });
+
+      if (existingCount > 0) {
+        return {
+          status: 'conflict' as const,
+          existingCount,
+        };
+      }
+    }
+
+    const sourceClassrooms = await tx.classroom.findMany({
+      where: { semesterId: sourceSemesterId, userId: user.id },
+      include: {
+        scoreStructures: true,
+        gradeCriteria: true,
+        ...(includeStudents ? {
+          students: {
+            select: {
+              name: true,
+              studentCode: true,
+              gradeLevel: true,
+              branch: true,
+              email: true,
+              avatar: true,
+            },
+          },
+        } : {}),
+      },
     });
 
-    if (existingCount > 0) {
-      return NextResponse.json({
-        message: `ภาคเรียน "${targetSemester.name}" มี ${existingCount} ห้องเรียนอยู่แล้ว การคัดลอกจะเพิ่มห้องเรียนซ้ำ ต้องการดำเนินการต่อหรือไม่?`,
-        requires_confirmation: true,
-        existing_classrooms: existingCount,
-        target_semester_name: targetSemester.name,
-      }, { status: 409 });
+    if (sourceClassrooms.length === 0) {
+      return {
+        status: 'empty' as const,
+      };
     }
-  }
 
-  // Get source classrooms with students, score structures, and grade criteria
-  const sourceClassrooms = await prisma.classroom.findMany({
-    where: { semesterId: sourceSemesterId, userId: user.id },
-    include: {
-      scoreStructures: true,
-      gradeCriteria: true,
-      ...(includeStudents ? {
-        students: {
-          select: {
-            name: true,
-            studentCode: true,
-            gradeLevel: true,
-            branch: true,
-            email: true,
-            avatar: true,
-          },
-        },
-      } : {}),
-    },
-  });
-
-  if (sourceClassrooms.length === 0) {
-    return NextResponse.json({ message: 'ไม่มีห้องเรียนในภาคเรียนต้นทาง' }, { status: 400 });
-  }
-
-  // Clone classrooms (along with students, score structures, and grade criteria) in a transaction
-  const clonedClassrooms = await prisma.$transaction(async (tx) => {
     const results = [];
 
     for (const sourceClassroom of sourceClassrooms) {
@@ -231,11 +229,29 @@ export const POST = withAuth<{ id: string }>(async (request, user, { params }) =
       }
     }
 
-    return results;
+    return {
+      status: 'cloned' as const,
+      clonedClassrooms: results,
+    };
   }, {
     maxWait: 10000,
     timeout: 30000,
   });
+
+  if (cloneOutcome.status === 'conflict') {
+    return NextResponse.json({
+      message: `ภาคเรียน "${targetSemester.name}" มี ${cloneOutcome.existingCount} ห้องเรียนอยู่แล้ว การคัดลอกจะเพิ่มห้องเรียนซ้ำ ต้องการดำเนินการต่อหรือไม่?`,
+      requires_confirmation: true,
+      existing_classrooms: cloneOutcome.existingCount,
+      target_semester_name: targetSemester.name,
+    }, { status: 409 });
+  }
+
+  if (cloneOutcome.status === 'empty') {
+    return NextResponse.json({ message: 'ไม่มีห้องเรียนในภาคเรียนต้นทาง' }, { status: 400 });
+  }
+
+  const clonedClassrooms = cloneOutcome.clonedClassrooms;
 
   invalidateCache(userCacheKey(user.id, 'semester'));
   invalidateCache(userCacheKey(user.id, 'semesters'));
