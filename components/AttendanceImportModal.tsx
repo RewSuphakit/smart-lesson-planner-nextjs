@@ -3,8 +3,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { 
-  Upload, X, Download, FileSpreadsheet, CheckCircle2, AlertCircle, 
-  HelpCircle, Calendar, Check, Info, Loader2, ArrowRight, Table as TableIcon
+  Upload, X, Download, CheckCircle2, 
+  Calendar, Loader2, Table as TableIcon
 } from 'lucide-react';
 import toast from '@/lib/toast';
 import * as XLSX from 'xlsx';
@@ -214,7 +214,7 @@ export default function AttendanceImportModal({
         if (!bstr) return;
         const wb = XLSX.read(bstr, { type: 'binary' });
         const ws = wb.Sheets[wb.SheetNames[0]];
-        const data = XLSX.utils.sheet_to_json(ws, { header: 1 }) as any[][];
+        const data = XLSX.utils.sheet_to_json(ws, { header: 1 }) as unknown[][];
 
         let headerRowIndex = -1;
         let idColIndex = -1, nameColIndex = -1, lastNameColIndex = -1, statusColIndex = -1;
@@ -335,7 +335,6 @@ export default function AttendanceImportModal({
         toast.error('ไม่สามารถอ่านไฟล์ได้ กรุณาตรวจสอบรูปแบบไฟล์');
       }
     };
-    reader.readAsBinaryString(file);
     e.target.value = '';
   };
 

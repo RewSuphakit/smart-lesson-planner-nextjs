@@ -4,9 +4,9 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   FileSpreadsheet, X, Download, Copy, Check, Search, 
-  Eye, CheckSquare, Square, Sparkles, Filter, 
-  Layers, Calendar, Award, CheckCircle2, TrendingUp,
-  TableProperties, Hash
+  Eye, Sparkles, 
+  Layers, Calendar,
+  TableProperties
 } from 'lucide-react';
 import toast from '@/lib/toast';
 import * as XLSX from 'xlsx';
@@ -171,21 +171,11 @@ export default function ScoreExcelModal({
     return students;
   }, [students, studentFilter, weekAttendanceMap, structures]);
 
-  // Search filtered students for preview
-  const displayedStudents = useMemo(() => {
-    if (!searchPreview.trim()) return targetStudents;
-    const q = searchPreview.toLowerCase().trim();
-    return targetStudents.filter(s => 
-      s.name.toLowerCase().includes(q) || 
-      (s.student_code && s.student_code.toLowerCase().includes(q))
-    );
-  }, [targetStudents, searchPreview]);
-
   // Helper: Convert cell to number if numeric
-  const toNumOrBlank = (val: any): number | string => {
+  const toNumOrBlank = (val: unknown): number | string => {
     if (val === '' || val === null || val === undefined) return '';
     const n = Number(val);
-    return isNaN(n) ? val : n;
+    return isNaN(n) ? String(val) : n;
   };
 
   // ─── Table Builders for each View/Sheet ───
@@ -615,7 +605,7 @@ export default function ScoreExcelModal({
       setCopied(true);
       toast.success('คัดลอกข้อมูลตาราง (TSV) ลงคลิปบอร์ดแล้ว! สามารถกด Ctrl+V วางลงใน Excel หรือ Google Sheets ได้ทันที');
       setTimeout(() => setCopied(false), 2500);
-    } catch (err) {
+    } catch {
       toast.error('ไม่สามารถคัดลอกลงคลิปบอร์ดได้');
     }
   };
@@ -629,7 +619,7 @@ export default function ScoreExcelModal({
 
     try {
       const curData = activePreviewData;
-      const escapeCsv = (val: any) => {
+      const escapeCsv = (val: unknown) => {
         const s = String(val ?? '');
         if (s.includes(',') || s.includes('"') || s.includes('\n')) {
           return `"${s.replace(/"/g, '""')}"`;
@@ -669,7 +659,7 @@ export default function ScoreExcelModal({
 
       toast.success('ดาวน์โหลดไฟล์ CSV เรียบร้อยแล้ว (รองรับภาษาไทย)');
       onClose();
-    } catch (err) {
+    } catch {
       toast.error('เกิดข้อผิดพลาดในการสร้างไฟล์ CSV');
     }
   };
@@ -764,7 +754,7 @@ export default function ScoreExcelModal({
                 <button
                   key={mode.id}
                   type="button"
-                  onClick={() => setExportMode(mode.id as any)}
+                  onClick={() => setExportMode(mode.id as typeof exportMode)}
                   className={`p-3 rounded-xl border text-left transition-all relative flex flex-col justify-between ${
                     exportMode === mode.id
                       ? 'bg-emerald-50/80 border-emerald-500 shadow-sm ring-1 ring-emerald-500'

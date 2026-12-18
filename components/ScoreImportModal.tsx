@@ -3,9 +3,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { 
-  Upload, X, Download, FileSpreadsheet, CheckCircle2, AlertCircle, 
-  HelpCircle, Sparkles, BookOpen, Layers, Info, Check, ArrowRight, Loader2,
-  Table as TableIcon
+  Upload, X, Download, FileSpreadsheet, CheckCircle2, 
+  Layers, Check, Loader2
 } from 'lucide-react';
 import toast from '@/lib/toast';
 import * as XLSX from 'xlsx';
@@ -192,7 +191,7 @@ export default function ScoreImportModal({
         if (!bstr) return;
         const wb = XLSX.read(bstr, { type: 'binary' });
         const ws = wb.Sheets[wb.SheetNames[0]];
-        const data = XLSX.utils.sheet_to_json(ws, { header: 1 }) as any[][];
+        const data = XLSX.utils.sheet_to_json(ws, { header: 1 }) as unknown[][];
 
         if (activeTab === 'scores') {
           let headerRowIndex = -1;
@@ -299,9 +298,9 @@ export default function ScoreImportModal({
               newStructs.push({
                 lesson_number: lessonNum,
                 lesson_name: rawLessonName || `บทเรียนที่ ${lessonNum}`,
-                hours: hoursCol !== -1 ? (parseFloat(row[hoursCol]) || 4) : 4,
-                max_assignment_score: parseFloat(row[skillCol]) || 0,
-                max_post_test_score: parseFloat(row[postTestCol]) || 0,
+                hours: hoursCol !== -1 ? (parseFloat(String(row[hoursCol] ?? '')) || 4) : 4,
+                max_assignment_score: parseFloat(String(row[skillCol] ?? '')) || 0,
+                max_post_test_score: parseFloat(String(row[postTestCol] ?? '')) || 0,
               });
             }
           }

@@ -6,7 +6,7 @@ import {
   syncOfflineAttendance
 } from '@/lib/offlineAttendance';
 import api from '@/services/api';
-import { WifiOff, RefreshCw, CheckCircle2, CloudUpload } from 'lucide-react';
+import { WifiOff, RefreshCw, CloudUpload } from 'lucide-react';
 import toast from '@/lib/toast';
 
 export default function OfflineBanner({ onSyncComplete }: { onSyncComplete?: () => void }) {

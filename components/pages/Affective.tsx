@@ -7,7 +7,7 @@ import { createPortal } from 'react-dom';
 import {
   Loader2, Search, RotateCcw, Zap, Plus, Minus,
   ThumbsUp, ThumbsDown, AlertCircle, HeartHandshake, CheckCircle2, AlertTriangle, Award, X, Grid,
-  Sliders, Pencil
+  Sliders
 } from 'lucide-react';
 import toast from '@/lib/toast';
 import UserAvatar from '@/components/UserAvatar';
@@ -45,6 +45,7 @@ interface GradeReportStudent {
   student_id: string | number;
   name: string;
   student_code?: string;
+  avatar?: string | null;
   affective_score?: number | string;
   absent_count?: number;
   late_count?: number;
@@ -234,7 +235,7 @@ export default function Affective({
           grade_level: s.grade_level,
           branch: s.branch,
           classroom_id: s.classroom_id,
-          avatar: s.avatar || (gradeInfo as any)?.avatar || null,
+          avatar: s.avatar || gradeInfo?.avatar || null,
           affective_score: activeScore,
           absent_count: gradeInfo?.absent_count || 0,
           late_count: gradeInfo?.late_count || 0

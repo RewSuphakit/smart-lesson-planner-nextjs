@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { useSemester } from '@/context/SemesterContext';
 import { Semester, CreateSemesterInput } from '@/services/semester';
 import {
@@ -790,12 +791,15 @@ export default function SemestersPage() {
       </section>
 
       {/* ==================== CREATE SEMESTER MODAL ==================== */}
-      {showCreateModal && (
+      {showCreateModal && typeof document !== 'undefined' && createPortal(
         <div
-          onClick={(e) => { if (e.target === e.currentTarget) setShowCreateModal(false); }}
-          className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          onClick={() => setShowCreateModal(false)}
+          className="modal-overlay"
         >
-          <div className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-indigo-100 overflow-hidden animate-fade-in-up">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-indigo-100 max-h-[90vh] overflow-y-auto animate-fade-in-up"
+          >
             <div className="p-6 border-b border-slate-100 flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
@@ -974,16 +978,23 @@ export default function SemestersPage() {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ==================== CLONE SEMESTER MODAL ==================== */}
-      {showCloneModal && (
+      {showCloneModal && typeof document !== 'undefined' && createPortal(
         <div
-          onClick={(e) => { if (e.target === e.currentTarget) setShowCloneModal(false); }}
-          className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          onClick={() => {
+            setShowCloneModal(false);
+            setCloneWarning(null);
+          }}
+          className="modal-overlay"
         >
-          <div className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-indigo-100 overflow-hidden animate-fade-in-up">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-indigo-100 max-h-[90vh] overflow-y-auto animate-fade-in-up"
+          >
             <div className="p-6 border-b border-slate-100 flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-2xl bg-purple-50 text-purple-600 flex items-center justify-center">
@@ -1135,16 +1146,20 @@ export default function SemestersPage() {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ==================== EDIT SEMESTER MODAL ==================== */}
-      {editingSemester && (
+      {editingSemester && typeof document !== 'undefined' && createPortal(
         <div
-          onClick={(e) => { if (e.target === e.currentTarget) setEditingSemester(null); }}
-          className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          onClick={() => setEditingSemester(null)}
+          className="modal-overlay"
         >
-          <div className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-indigo-100 overflow-hidden animate-fade-in-up">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-indigo-100 max-h-[90vh] overflow-y-auto animate-fade-in-up"
+          >
             <div className="p-6 border-b border-slate-100 flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
@@ -1312,16 +1327,20 @@ export default function SemestersPage() {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ==================== DELETE CONFIRM MODAL ==================== */}
-      {deletingId && (
+      {deletingId && typeof document !== 'undefined' && createPortal(
         <div
-          onClick={(e) => { if (e.target === e.currentTarget) setDeletingId(null); }}
-          className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          onClick={() => setDeletingId(null)}
+          className="modal-overlay"
         >
-          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-rose-100 text-center animate-fade-in-up">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-rose-100 text-center max-h-[90vh] overflow-y-auto animate-fade-in-up"
+          >
             <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto mb-3">
               <AlertCircle className="w-6 h-6" />
             </div>
@@ -1348,7 +1367,8 @@ export default function SemestersPage() {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

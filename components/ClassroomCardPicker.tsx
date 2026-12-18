@@ -20,21 +20,20 @@ export interface ClassroomPickerItem {
   final_weight?: number;
   midterm_max_score?: number;
   final_max_score?: number;
-  [key: string]: any;
 }
 
-interface ClassroomCardPickerProps {
-  classrooms: ClassroomPickerItem[];
+interface ClassroomCardPickerProps<T extends ClassroomPickerItem = ClassroomPickerItem> {
+  classrooms: T[];
   onSelect: (classroomId: string) => void;
   title: string;
   subtitle?: string;
   icon?: React.ReactNode;
   actionText?: string;
   themeColor?: 'indigo' | 'pink' | 'emerald' | 'amber' | 'purple';
-  customCardStat?: (c: ClassroomPickerItem) => React.ReactNode;
+  customCardStat?: (c: T) => React.ReactNode;
 }
 
-export default function ClassroomCardPicker({
+export default function ClassroomCardPicker<T extends ClassroomPickerItem = ClassroomPickerItem>({
   classrooms,
   onSelect,
   title,
@@ -43,7 +42,7 @@ export default function ClassroomCardPicker({
   actionText = 'เข้าสู่ห้องเรียนนี้',
   themeColor = 'indigo',
   customCardStat,
-}: ClassroomCardPickerProps) {
+}: ClassroomCardPickerProps<T>) {
   const [classFilter, setClassFilter] = useState<'all' | 'pvch' | 'pvs'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 

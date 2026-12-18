@@ -195,7 +195,7 @@ export default function AttendanceCsvModal({
   }, [isOpen, onClose]);
 
   // Fetch export data for preview
-  const fetchPreviewData = async () => {
+  const fetchPreviewData = React.useCallback(async () => {
     if (!classroom?.id) return;
     setLoading(true);
     try {
@@ -221,13 +221,13 @@ export default function AttendanceCsvModal({
     } finally {
       setLoading(false);
     }
-  };
+  }, [classroom?.id, startDate, endDate]);
 
   useEffect(() => {
     if (isOpen && classroom?.id) {
       fetchPreviewData();
     }
-  }, [isOpen, classroom?.id, startDate, endDate]);
+  }, [isOpen, classroom?.id, fetchPreviewData]);
 
   // Validate selectedSectionKey exists in fetched sections
   useEffect(() => {

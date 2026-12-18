@@ -2,10 +2,10 @@
 
 import React from 'react';
 import { GitBranch } from 'lucide-react';
-import type { StudentSectionGroup } from '@/lib/studentSections';
+import type { SectionableStudent, StudentSectionGroup } from '@/lib/studentSections';
 
-export interface SectionSwitcherProps {
-  sectionGroups: StudentSectionGroup<any>[];
+export interface SectionSwitcherProps<T extends SectionableStudent = SectionableStudent> {
+  sectionGroups: StudentSectionGroup<T>[];
   selectedSectionKey: string;
   onSelectSection: (key: string) => void;
   totalStudentsCount: number;
@@ -17,7 +17,7 @@ export interface SectionSwitcherProps {
   className?: string;
 }
 
-export default function SectionSwitcher({
+export default function SectionSwitcher<T extends SectionableStudent = SectionableStudent>({
   sectionGroups,
   selectedSectionKey,
   onSelectSection,
@@ -28,7 +28,7 @@ export default function SectionSwitcher({
   themeColor = 'indigo',
   rightContent,
   className = '',
-}: SectionSwitcherProps) {
+}: SectionSwitcherProps<T>) {
   if (!sectionGroups || sectionGroups.length <= 1) return null;
 
   const activeGradient =

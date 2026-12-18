@@ -89,7 +89,7 @@ const MatrixStudentRow = memo(function MatrixStudentRow({
         );
       })}
       {hasMidterm && (
-        <td className="p-1 border-l border-indigo-100 bg-cyan-50/30 text-center font-bold text-cyan-800 text-xs h-9" title="คะแนนสอบกลางภาค (W9)">
+        <td className="p-1 border-l border-indigo-100 bg-cyan-50/30 text-center font-bold text-cyan-800 dark:text-cyan-300 text-xs h-9" title="คะแนนสอบกลางภาค (W9)">
           {student.midterm_score ?? '-'}
         </td>
       )}

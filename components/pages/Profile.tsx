@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import api from '@/services/api';
@@ -942,9 +943,15 @@ export default function ProfilePage() {
       </div>
 
       {/* ================= Email Change Modal ================= */}
-      {isEmailModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
-          <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-slate-100 p-6 sm:p-8 overflow-hidden animate-scale-up">
+      {isEmailModalOpen && typeof document !== 'undefined' && createPortal(
+        <div
+          className="modal-overlay animate-fade-in"
+          onClick={() => !emailLoading && setIsEmailModalOpen(false)}
+        >
+          <div
+            className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-slate-100 p-6 sm:p-8 max-h-[90vh] overflow-y-auto animate-scale-up"
+            onClick={(e) => e.stopPropagation()}
+          >
             {/* Modal Header */}
             <div className="flex items-start justify-between pb-4 border-b border-slate-100">
               <div className="flex items-center gap-3">
@@ -1154,13 +1161,20 @@ export default function ProfilePage() {
               </form>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ================= Delete Account Confirmation Modal ================= */}
-      {isDeleteModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
-          <div className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl border border-rose-100 p-6 sm:p-7 space-y-5 animate-scale-up">
+      {isDeleteModalOpen && typeof document !== 'undefined' && createPortal(
+        <div
+          className="modal-overlay animate-fade-in"
+          onClick={() => !deletingAccount && setIsDeleteModalOpen(false)}
+        >
+          <div
+            className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl border border-rose-100 p-6 sm:p-7 space-y-5 max-h-[90vh] overflow-y-auto animate-scale-up"
+            onClick={(e) => e.stopPropagation()}
+          >
             {/* Modal Header */}
             <div className="flex items-start justify-between pb-3 border-b border-rose-100">
               <div className="flex items-center gap-3">
@@ -1264,7 +1278,8 @@ export default function ProfilePage() {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

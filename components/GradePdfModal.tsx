@@ -1,11 +1,11 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Printer, X, Settings2, FileText, CheckSquare, Square,
-  ZoomIn, ZoomOut, RotateCcw, Award, CheckCircle2, UserCheck,
-  Building2, Calendar, BookOpen, Layers
+  Printer, X, CheckSquare,
+  ZoomIn, ZoomOut, RotateCcw, CheckCircle2, UserCheck,
+  Building2, Layers
 } from 'lucide-react';
 import toast from '@/lib/toast';
 

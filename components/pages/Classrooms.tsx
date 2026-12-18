@@ -340,8 +340,9 @@ export default function Classrooms({
 
   const timetableData: TimetableEntry[] = useMemo(() => {
     if (Array.isArray(rawTimetableData)) return rawTimetableData;
-    if (rawTimetableData && Array.isArray((rawTimetableData as any).entries)) {
-      return (rawTimetableData as any).entries;
+    const wrapped = rawTimetableData as { entries?: TimetableEntry[] } | null;
+    if (wrapped && Array.isArray(wrapped.entries)) {
+      return wrapped.entries;
     }
     return [];
   }, [rawTimetableData]);

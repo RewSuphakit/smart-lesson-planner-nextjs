@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import bcrypt from 'bcryptjs';
 import prisma from '@/lib/prisma';
+import { getAuthUser } from '@/lib/auth';
 import { generateOtpCode, sendEmailChangeOtpEmail, hashOtp } from '@/lib/email';
 import { protectRequest, authLimiter } from '@/lib/arcjet';
 
@@ -10,8 +12,8 @@ export async function POST(request: NextRequest) {
       return arcjetCheck.response!;
     }
 
-    const body = await request.json();
-    const { currentEmail, newEmail } = body;
+    const body = await request.json().catch(() => null);
+    const { currentEmail, newEmail, password } = body || {};
 
     if (!currentEmail || !newEmail) {
       return NextResponse.json(
@@ -40,8 +42,40 @@ export async function POST(request: NextRequest) {
 
     const user = await prisma.user.findUnique({
       where: { email: cleanCurrent },
-      select: { id: true, email: true, name: true, emailVerified: true, verificationCodeExpiry: true },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        password: true,
+        emailVerified: true,
+        verificationCodeExpiry: true,
+      },
     });
+
+    const authUser = getAuthUser(request);
+    const isOwnerSession = Boolean(authUser && user && authUser.id === user.id);
+
+    if (!isOwnerSession) {
+      if (typeof password !== 'string' || !password) {
+        return NextResponse.json(
+          { message: 'กรุณาระบุรหัสผ่านเพื่อยืนยันตัวตนก่อนเปลี่ยนอีเมล' },
+          { status: 401 }
+        );
+      }
+      if (!user || !user.password) {
+        return NextResponse.json(
+          { message: 'อีเมลปัจจุบันหรือรหัสผ่านไม่ถูกต้อง' },
+          { status: 401 }
+        );
+      }
+      const isPasswordValid = await bcrypt.compare(password, user.password);
+      if (!isPasswordValid) {
+        return NextResponse.json(
+          { message: 'อีเมลปัจจุบันหรือรหัสผ่านไม่ถูกต้อง' },
+          { status: 401 }
+        );
+      }
+    }
 
     if (!user) {
       return NextResponse.json(

@@ -63,8 +63,7 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    const emailResult = await sendPasswordResetOtpEmail(lowerEmail, user.name, otpCode);
-    const isDev = process.env.NODE_ENV !== 'production';
+    await sendPasswordResetOtpEmail(lowerEmail, user.name, otpCode);
 
     return NextResponse.json({
       message: 'ส่งรหัส OTP สำหรับรีเซ็ตรหัสผ่านไปยังอีเมลของคุณเรียบร้อยแล้ว (หากไม่พบ กรุณาตรวจสอบในโฟลเดอร์อีเมลขยะ/Spam)',

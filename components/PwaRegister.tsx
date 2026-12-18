@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { syncOfflineAttendance, getOfflinePendingQueue } from '@/lib/offlineAttendance';
 import api from '@/services/api';
 import toast from '@/lib/toast';
-import { Wifi, WifiOff, Download, X } from 'lucide-react';
+import { Download, X } from 'lucide-react';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;

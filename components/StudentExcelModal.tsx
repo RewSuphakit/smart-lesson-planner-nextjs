@@ -7,7 +7,7 @@ import api from '@/services/api';
 import { 
   FileSpreadsheet, X, Download, Copy, Check, Search, 
   CheckSquare, Square, Eye, Users, FileText, 
-  Settings2, TableProperties, Sparkles, Loader2
+  TableProperties, Sparkles, Loader2
 } from 'lucide-react';
 import toast from '@/lib/toast';
 import * as XLSX from 'xlsx';
@@ -82,7 +82,7 @@ export default function StudentExcelModal({
   }, [filterClassroomId, classrooms]);
 
   const [fileName, setFileName] = useState('');
-  const [sheetName, setSheetName] = useState('รายชื่อนักเรียน');
+  const sheetName = 'รายชื่อนักเรียน';
   const [includeHeaderSummary, setIncludeHeaderSummary] = useState(true);
 
   // Available Column Definitions

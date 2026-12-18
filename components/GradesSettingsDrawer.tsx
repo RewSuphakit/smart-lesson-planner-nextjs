@@ -1,6 +1,5 @@
 'use client';
 
-import { useState } from 'react';
 import {
   Settings,
   CheckCircle2,
@@ -10,7 +9,6 @@ import {
   Trash2,
   Save,
   Loader2,
-  Sparkles,
   RefreshCw,
 } from 'lucide-react';
 import toast from '@/lib/toast';

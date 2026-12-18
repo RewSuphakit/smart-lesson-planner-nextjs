@@ -3,8 +3,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { 
-  FileSpreadsheet, X, Download, Copy, Check, Filter, Search, 
-  CheckSquare, Square, Eye, FileText, ArrowUpDown
+  FileSpreadsheet, X, Download, Copy, Check, Search, 
+  CheckSquare, Square
 } from 'lucide-react';
 import toast from '@/lib/toast';
 
@@ -149,7 +149,7 @@ export default function GradeCsvModal({
 
   useEffect(() => {
     setSelectedColIds(availableColumns.filter(c => c.defaultChecked).map(c => c.id));
-  }, [classroom?.id, weights.midterm_weight]);
+  }, [availableColumns]);
 
   const activeColumns = useMemo(() => {
     return availableColumns.filter(c => selectedColIds.includes(c.id));

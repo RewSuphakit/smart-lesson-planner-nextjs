@@ -22,11 +22,12 @@ function VerifyEmailContent() {
   const searchParams = useSearchParams();
   const initialEmail = searchParams.get('email') || '';
 
-  const { updateUser, logout } = useAuth();
+  const { user, updateUser, logout } = useAuth();
 
   const [activeMode, setActiveMode] = useState<'change' | 'existing'>('change');
   const [currentEmail, setCurrentEmail] = useState(initialEmail);
   const [newEmail, setNewEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [changeStep, setChangeStep] = useState<'request' | 'verify'>('request');
   const [changeOtp, setChangeOtp] = useState('');
   const [loadingChange, setLoadingChange] = useState(false);
@@ -73,12 +74,17 @@ function VerifyEmailContent() {
       toast.error('อีเมลใหม่ตรงกับอีเมลเดิม');
       return;
     }
+    if (!user && !password) {
+      toast.error('กรุณากรอกรหัสผ่านเพื่อยืนยันตัวตน');
+      return;
+    }
 
     setLoadingChange(true);
     try {
       const res = await api.post('/auth/change-email-unverified', {
         currentEmail: cleanCurrent,
         newEmail: cleanNew,
+        ...(password ? { password } : {}),
       });
 
       toast.success(res.data.message || 'ส่งรหัส OTP แล้ว');
@@ -115,6 +121,7 @@ function VerifyEmailContent() {
       if (res.data.user) {
         updateUser(res.data.user);
       }
+      setPassword('');
 
       toast.success('ยืนยันอีเมลสำเร็จ');
       router.push('/');
@@ -144,6 +151,7 @@ function VerifyEmailContent() {
       if (res.data.user) {
         updateUser(res.data.user);
       }
+      setPassword('');
 
       toast.success('ยืนยันอีเมลสำเร็จ');
       router.push('/');
@@ -263,9 +271,25 @@ function VerifyEmailContent() {
                     />
                   </div>
 
+                  {!user && (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                        รหัสผ่านของบัญชีนี้ (ยืนยันตัวตน)
+                      </label>
+                      <input
+                        type="password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="กรอกรหัสผ่านที่ใช้สมัคร"
+                        required
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all"
+                      />
+                    </div>
+                  )}
+
                   <button
                     type="submit"
-                    disabled={loadingChange || !newEmail.trim()}
+                    disabled={loadingChange || !newEmail.trim() || (!user && !password)}
                     className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm transition-all flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-50"
                   >
                     {loadingChange ? (

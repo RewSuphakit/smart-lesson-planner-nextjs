@@ -1,6 +1,7 @@
 'use client';
 
-import { Calculator, CheckCircle2 } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Calculator, X } from 'lucide-react';
 
 export interface BlueprintCalculatorModalProps {
   isOpen: boolean;
@@ -41,7 +42,7 @@ export default function BlueprintCalculatorModal({
   setPracticeHoursPerWeek,
   onCalculate,
 }: BlueprintCalculatorModalProps) {
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
   const isPws = curriculumWeeks === 15;
   // ปวส: 14 สัปดาห์เรียน (W1–W14) + สอบปลายภาคสัปดาห์ที่ 15
@@ -73,16 +74,27 @@ export default function BlueprintCalculatorModal({
   const directAvgAssign = Math.round((directSkillTotal / teachingWeeks) * 10) / 10;
   const directAvgTest = Math.round((directTestTotal / teachingWeeks) * 10) / 10;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in">
-      <div className="bg-white border border-indigo-200 rounded-2xl p-6 max-w-lg w-full shadow-2xl max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between mb-2">
-          <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2">
-            <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
+  return createPortal(
+    <div className="modal-overlay" onClick={onClose}>
+      <div
+        className="bg-white dark:bg-slate-800 border border-indigo-200 dark:border-slate-700 rounded-2xl p-6 max-w-lg w-full shadow-2xl max-h-[90vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3 mb-2">
+          <h3 className="text-lg sm:text-xl font-bold text-slate-800 flex items-center gap-2.5">
+            <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl shrink-0">
               <Calculator className="w-5 h-5" />
             </div>
-            คำนวณสัดส่วนคะแนนอัตโนมัติ (Test Blueprint)
+            <span>คำนวณสัดส่วนคะแนนอัตโนมัติ (Test Blueprint)</span>
           </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="ปิดหน้าต่าง"
+            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
         <p className="text-slate-600 mb-4 text-xs">
           กำหนดสัดส่วนชั่วโมงและคำนวณคะแนนเต็มของงานเก็บและสอบย่อยให้สอดคล้องกับหลักสูตร ปวช. และ ปวส.
@@ -91,7 +103,7 @@ export default function BlueprintCalculatorModal({
         <div className="space-y-4 mb-5">
           {/* 1. เลือกระดับหลักสูตร (ปวช. 18 สัปดาห์ vs ปวส. 15 สัปดาห์) */}
           <div className="p-3 bg-indigo-50/80 border border-indigo-100 rounded-xl">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-800">เลือกระดับหลักสูตร:</span>
               <div className="flex gap-2">
                 <button
@@ -127,11 +139,11 @@ export default function BlueprintCalculatorModal({
               <span>ไม่มีสอบกลางภาค — เรียนเก็บงาน 14 สัปดาห์ (W1–W14) และสัปดาห์ที่ 15 เป็นสอบปลายภาค</span>
             </div>
           ) : (
-            <div className="p-3 bg-cyan-50/70 border border-cyan-200 rounded-xl space-y-2">
+            <div className="p-3 bg-cyan-50/70 dark:bg-cyan-950/40 border border-cyan-200 dark:border-cyan-800/60 rounded-xl space-y-2">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
-                  <span className="text-xs font-bold text-cyan-950">การสอบกลางภาค (สำหรับ ปวช.):</span>
-                  <p className="text-[11px] text-cyan-800">เลือกรูปแบบตามแผนการสอนของวิชานี้</p>
+                  <span className="text-xs font-bold text-cyan-950 dark:text-cyan-100">การสอบกลางภาค (สำหรับ ปวช.):</span>
+                  <p className="text-[11px] text-cyan-800 dark:text-cyan-300">เลือกรูปแบบตามแผนการสอนของวิชานี้</p>
                 </div>
                 <div className="flex gap-1.5 shrink-0">
                   <button
@@ -139,8 +151,8 @@ export default function BlueprintCalculatorModal({
                     onClick={() => setHasMidterm(true)}
                     className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                       hasMidterm
-                        ? 'bg-cyan-700 text-white shadow-xs'
-                        : 'bg-white text-slate-700 border border-slate-200 hover:bg-cyan-50'
+                        ? 'bg-cyan-700 dark:bg-cyan-600 text-white shadow-xs'
+                        : 'bg-white text-slate-700 border border-slate-200 hover:bg-cyan-50 dark:hover:bg-cyan-900/40'
                     }`}
                   >
                     มีสอบกลางภาค (W9)
@@ -150,15 +162,15 @@ export default function BlueprintCalculatorModal({
                     onClick={() => setHasMidterm(false)}
                     className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                       !hasMidterm
-                        ? 'bg-cyan-700 text-white shadow-xs'
-                        : 'bg-white text-slate-700 border border-slate-200 hover:bg-cyan-50'
+                        ? 'bg-cyan-700 dark:bg-cyan-600 text-white shadow-xs'
+                        : 'bg-white text-slate-700 border border-slate-200 hover:bg-cyan-50 dark:hover:bg-cyan-900/40'
                     }`}
                   >
                     ไม่มีสอบกลางภาค
                   </button>
                 </div>
               </div>
-              <p className="text-[10px] text-cyan-700 border-t border-cyan-100 pt-1">
+              <p className="text-[10px] text-cyan-700 dark:text-cyan-300 border-t border-cyan-100 dark:border-cyan-800/50 pt-1.5">
                 {hasMidterm
                   ? '✓ มีช่องสอบกลางภาค (W9) และมีช่องเก็บงาน W1-W17 โดยสัปดาห์ที่ 18 เป็นสอบปลายภาค'
                   : '✓ ปิดช่องสอบกลางภาค และเก็บงานต่อเนื่อง W1-W17 โดยสัปดาห์ที่ 18 เป็นสอบปลายภาค'}
@@ -171,7 +183,7 @@ export default function BlueprintCalculatorModal({
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
               รูปแบบคะแนนเต็มรายสัปดาห์
             </label>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => setScoreScaleMode('standard_10')}
@@ -211,7 +223,7 @@ export default function BlueprintCalculatorModal({
 
           {/* ถ้าเลือกโหมดมาตรฐาน สามารถเลือกฐานคะแนนเต็มได้ */}
           {scoreScaleMode === 'standard_10' ? (
-            <div className="flex items-center justify-between p-2.5 bg-slate-50 border border-slate-200 rounded-xl">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-xl">
               <span className="text-xs font-semibold text-slate-700">ฐานคะแนนเต็มต่อช่องงานเก็บ:</span>
               <div className="flex gap-1.5">
                 {[5, 10, 20].map((pts) => (
@@ -377,11 +389,11 @@ export default function BlueprintCalculatorModal({
           </div>
         </div>
 
-        <div className="flex gap-2.5 justify-end">
+        <div className="flex flex-col-reverse sm:flex-row gap-2.5 justify-end pt-3 border-t border-slate-100 dark:border-slate-700/70">
           <button
             type="button"
             onClick={onClose}
-            className="btn bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs px-4 cursor-pointer"
+            className="btn bg-slate-100 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 text-xs px-4 cursor-pointer"
           >
             ยกเลิก
           </button>
@@ -395,6 +407,7 @@ export default function BlueprintCalculatorModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

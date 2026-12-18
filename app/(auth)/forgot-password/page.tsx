@@ -79,7 +79,7 @@ export default function ForgotPasswordPage() {
 
     setLoading(true);
     try {
-      const { data } = await api.post('/auth/forgot-password', { email: cleanEmail });
+      await api.post('/auth/forgot-password', { email: cleanEmail });
       toast.success('ส่งรหัส OTP ใหม่เรียบร้อยแล้ว');
 
       setCountdown(60);

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/services/api';
 import {
@@ -191,15 +192,6 @@ export default function Grades({
       });
     }
   }, [selectedClass, classrooms]);
-
-  // Total weight sum helper
-  const totalWeightSum = useMemo(() => {
-    return Number(weights.assignment_weight || 0) +
-      Number(weights.post_test_weight || 0) +
-      Number(weights.affective_weight || 0) +
-      Number(weights.midterm_weight || 0) +
-      Number(weights.final_weight || 0);
-  }, [weights]);
 
   // ─── Sub-room / Section Grouping (แยกห้องย่อยเมื่อเรียนรวม เช่น ปวช.1/1 + ปวช.1/2) ───
   const [selectedSectionKey, setSelectedSectionKey] = useState<string>('all');
@@ -1055,7 +1047,7 @@ export default function Grades({
       )}
 
       {/* ==================== FLOATING QUICK SAVE BAR ==================== */}
-      {selectedClass && hasUnsavedChanges && (
+      {selectedClass && hasUnsavedChanges && typeof document !== 'undefined' && createPortal(
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 w-[92%] max-w-lg animate-fade-in-up">
           <div className="glass p-3 rounded-2xl bg-slate-900/90 backdrop-blur-xl border border-white/20 text-white shadow-2xl flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0 pl-1">
@@ -1075,7 +1067,8 @@ export default function Grades({
               <span>บันทึกคะแนน</span>
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ==================== MODALS ==================== */}
