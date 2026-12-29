@@ -19,6 +19,7 @@ import {
   ActiveTab,
   AutoSaveStatus,
   AttendanceRetroactiveModal,
+  AttendanceDayNoteModal,
   AttendanceHistoryModal,
   AttendanceStatsBar,
   AttendanceClassroomSelector,
@@ -60,6 +61,7 @@ export default function Attendance({
   const [exportStartDate, setExportStartDate] = useState('');
   const [exportEndDate, setExportEndDate] = useState('');
   const [showRetroactiveModal, setShowRetroactiveModal] = useState(false);
+  const [showDayNoteModal, setShowDayNoteModal] = useState(false);
 
   const [autoSave, setAutoSave] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
@@ -133,6 +135,8 @@ export default function Attendance({
     getStudentStats,
     holidayMap,
     teachingDayGovHolidays,
+    rangeDayNotes,
+    selectedDateNote,
     matrixDates,
     matrixRecordMap,
     matrixTimeMap,
@@ -330,6 +334,8 @@ export default function Attendance({
             setYesterday={setYesterday}
             onOpenRetroactiveModal={() => setShowRetroactiveModal(true)}
             onClearData={handleClearData}
+            dayNote={selectedDateNote}
+            onOpenDayNoteModal={() => setShowDayNoteModal(true)}
           />
 
           <AttendanceStatsBar dailyStats={dailyStats} />
@@ -376,6 +382,7 @@ export default function Attendance({
           teachingDays={teachingDays}
           setTeachingDays={setTeachingDays}
           teachingDayGovHolidays={teachingDayGovHolidays}
+          rangeDayNotes={rangeDayNotes}
           holidayMap={holidayMap}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
@@ -457,6 +464,18 @@ export default function Attendance({
           setActiveTab={setActiveTab}
           teachingDays={teachingDays}
           todayStr={todayStr}
+        />
+      )}
+
+      {selectedClass && showDayNoteModal && (
+        <AttendanceDayNoteModal
+          isOpen={showDayNoteModal}
+          onClose={() => setShowDayNoteModal(false)}
+          classroomId={selectedClass}
+          selectedClassData={selectedClassData}
+          date={date}
+          formattedDate={formattedSelectedDate}
+          existingNote={selectedDateNote}
         />
       )}
     </div>

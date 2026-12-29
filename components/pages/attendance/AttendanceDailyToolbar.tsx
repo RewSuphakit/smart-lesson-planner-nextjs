@@ -1,7 +1,7 @@
 'use client';
 
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, History, Trash2, RotateCcw, Clock } from 'lucide-react';
-import { DailyStats, StudentSectionGroup, Student, THAI_MONTHS_SHORT } from './types';
+import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, History, Trash2, RotateCcw, Clock, CalendarHeart, Pencil } from 'lucide-react';
+import { AttendanceDayNote, DailyStats, StudentSectionGroup, Student, THAI_MONTHS_SHORT } from './types';
 
 export interface AttendanceDailyToolbarProps {
   date: string;
@@ -18,6 +18,8 @@ export interface AttendanceDailyToolbarProps {
   setYesterday: () => void;
   onOpenRetroactiveModal: () => void;
   onClearData: () => void;
+  dayNote: AttendanceDayNote | null;
+  onOpenDayNoteModal: () => void;
 }
 
 export const AttendanceDailyToolbar = ({
@@ -35,6 +37,8 @@ export const AttendanceDailyToolbar = ({
   setYesterday,
   onOpenRetroactiveModal,
   onClearData,
+  dayNote,
+  onOpenDayNoteModal,
 }: AttendanceDailyToolbarProps) => {
   const dateObj = new Date(date);
   const dayNum = dateObj.getDate();
@@ -100,6 +104,22 @@ export const AttendanceDailyToolbar = ({
               </button>
             </div>
 
+            {/* ปุ่มกำกับวันกิจกรรม / หมายเหตุ */}
+            <button
+              type="button"
+              onClick={onOpenDayNoteModal}
+              className={`px-3.5 py-2 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shrink-0 border ${
+                dayNote
+                  ? 'bg-violet-600 hover:bg-violet-700 text-white border-violet-600 shadow-md shadow-violet-500/20'
+                  : 'bg-violet-50 dark:bg-violet-950/40 hover:bg-violet-100 dark:hover:bg-violet-900/60 text-violet-700 dark:text-violet-300 border-violet-200/80 dark:border-violet-800/70'
+              }`}
+              title="เขียนหมายเหตุกำกับวันที่เลือก (เช่น กีฬาสี, วันไหว้ครู, งดสอน) เพื่อแสดงผลในตาราง"
+            >
+              <CalendarHeart className="w-4 h-4" />
+              <span className="hidden sm:inline">{dayNote ? 'แก้ไขหมายเหตุวันกิจกรรม' : 'กำกับวันกิจกรรม'}</span>
+              <span className="sm:hidden">{dayNote ? 'แก้หมายเหตุ' : 'วันกิจกรรม'}</span>
+            </button>
+
             {/* ปุ่มเช็คชื่อย้อนหลัง */}
             <button
               type="button"
@@ -132,6 +152,48 @@ export const AttendanceDailyToolbar = ({
           </div>
         </div>
       </div>
+
+      {/* Day Note Banner (เมื่อวันที่เลือกมีหมายเหตุกิจกรรม/วันพิเศษกำกับไว้) */}
+      {dayNote && (
+        <div className="bg-gradient-to-r from-violet-50 via-indigo-50/70 to-purple-50 dark:from-violet-950/40 dark:via-slate-900 dark:to-slate-900 p-4 rounded-3xl border border-violet-200/90 dark:border-violet-800/70 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-fade-in-up">
+          <div className="flex items-start sm:items-center gap-3">
+            <div className="w-9 h-9 rounded-2xl bg-violet-600 text-white flex items-center justify-center shadow-md shadow-violet-500/20 shrink-0 text-base">
+              {dayNote.type === 'holiday' ? '🏖️' : dayNote.type === 'no_class' ? '📅' : '🎯'}
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-extrabold text-violet-950 dark:text-violet-200 text-sm">
+                  {dayNote.type === 'holiday'
+                    ? 'วันหยุดพิเศษ:'
+                    : dayNote.type === 'no_class'
+                      ? 'งดการเรียนการสอน:'
+                      : 'วันกิจกรรม:'}{' '}
+                  {dayNote.title}
+                </span>
+                <span className="text-[11px] bg-white dark:bg-slate-800 text-violet-800 dark:text-violet-300 font-bold px-2.5 py-0.5 rounded-full border border-violet-200 dark:border-violet-700">
+                  {dayNote.scope === 'semester' ? 'ทุกห้องในภาคเรียนนี้' : 'เฉพาะห้องเรียนนี้'}
+                </span>
+                <span className="text-[11px] bg-violet-100 dark:bg-violet-950/70 text-violet-700 dark:text-violet-300 font-semibold px-2 py-0.5 rounded-full">
+                  หมายเหตุแสดงผลเท่านั้น
+                </span>
+              </div>
+              {dayNote.note && (
+                <p className="text-xs text-violet-800/90 dark:text-violet-300/90 mt-1">
+                  {dayNote.note}
+                </p>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenDayNoteModal}
+            className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 hover:bg-violet-50 dark:hover:bg-slate-700 text-violet-800 dark:text-violet-300 border border-violet-200 dark:border-violet-700 text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer self-end sm:self-auto shrink-0"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+            <span>แก้ไข / ลบหมายเหตุ</span>
+          </button>
+        </div>
+      )}
 
       {/* Retroactive Alert Banner (เมื่อเลือกวันในอดีต) */}
       {isPastDate && (

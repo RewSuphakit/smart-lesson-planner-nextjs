@@ -7,7 +7,7 @@ import UserAvatar from '@/components/UserAvatar';
 import { checkThaiHoliday, HolidayInfo } from '@/lib/thaiHolidays';
 import { ThaiDateRangePicker } from './ThaiDateRangePicker';
 import { MemoizedAttendanceCell } from './MemoizedAttendanceCell';
-import { ActiveTab, Student, StudentSectionGroup } from './types';
+import { ActiveTab, AttendanceDayNote, Student, StudentSectionGroup } from './types';
 
 interface AttendanceMatrixViewProps {
   matrixStartDate: string;
@@ -18,6 +18,7 @@ interface AttendanceMatrixViewProps {
   teachingDays: number[];
   setTeachingDays: (days: number[] | ((prev: number[]) => number[])) => void;
   teachingDayGovHolidays: HolidayInfo[];
+  rangeDayNotes: AttendanceDayNote[];
   holidayMap: Record<string, HolidayInfo>;
   searchQuery: string;
   setSearchQuery: (val: string) => void;
@@ -49,6 +50,7 @@ export function AttendanceMatrixView({
   teachingDays,
   setTeachingDays,
   teachingDayGovHolidays,
+  rangeDayNotes,
   holidayMap,
   searchQuery,
   setSearchQuery,
@@ -157,6 +159,15 @@ export function AttendanceMatrixView({
                   <span>ตรงวันสอน {teachingDayGovHolidays.length} วัน</span>
                 </div>
               )}
+              {rangeDayNotes.length > 0 && (
+                <div
+                  className="text-xs text-violet-900 dark:text-violet-300 font-bold bg-violet-50 dark:bg-violet-950/60 px-3 py-2 rounded-2xl border border-violet-200/80 dark:border-violet-800 shadow-sm flex items-center gap-1.5 shrink-0"
+                  title={`หมายเหตุวันกิจกรรม/วันพิเศษ: ${rangeDayNotes.map(n => `${n.date} (${n.title})`).join(', ')}`}
+                >
+                  <span>🎯</span>
+                  <span>กิจกรรม/หมายเหตุ {rangeDayNotes.length} วัน</span>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -250,19 +261,28 @@ export function AttendanceMatrixView({
                       const month = dateObj.toLocaleDateString('th-TH', { month: 'short' });
                       const holiday = holidayMap[dateStr] || checkThaiHoliday(dateStr);
 
-                      const isGovHoliday = holiday?.type === 'government';
+                      const isGovHoliday = holiday?.type === 'government' || holiday?.type === 'school_holiday';
+                      const isActivity = holiday?.type === 'activity';
+                      const isNoClass = holiday?.type === 'no_class';
                       const isWeekend = holiday?.type === 'weekend';
+                      const headerTooltip = holiday
+                        ? `${holiday.name}${holiday.note ? ` — ${holiday.note}` : ''}`
+                        : undefined;
 
                       return (
                         <th
                           key={dateStr}
-                          className={`p-3 font-bold text-center w-24 text-xs border-r transition-colors ${isGovHoliday
-                            ? 'bg-amber-100/90 dark:bg-amber-950/60 border-amber-200/90 dark:border-amber-800 text-amber-900 dark:text-amber-300'
-                            : isWeekend
-                              ? 'bg-slate-200/60 dark:bg-slate-800/60 border-slate-200/80 dark:border-slate-700 text-slate-600 dark:text-slate-400'
-                              : 'bg-indigo-50/70 dark:bg-slate-850 border-indigo-100/50 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                          className={`p-3 font-bold text-center w-24 text-xs border-r transition-colors ${isActivity
+                            ? 'bg-violet-100/90 dark:bg-violet-950/60 border-violet-200/90 dark:border-violet-800 text-violet-900 dark:text-violet-300'
+                            : isNoClass
+                              ? 'bg-sky-100/90 dark:bg-sky-950/60 border-sky-200/90 dark:border-sky-800 text-sky-900 dark:text-sky-300'
+                              : isGovHoliday
+                                ? 'bg-amber-100/90 dark:bg-amber-950/60 border-amber-200/90 dark:border-amber-800 text-amber-900 dark:text-amber-300'
+                                : isWeekend
+                                  ? 'bg-slate-200/60 dark:bg-slate-800/60 border-slate-200/80 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                                  : 'bg-indigo-50/70 dark:bg-slate-850 border-indigo-100/50 dark:border-slate-800 text-slate-700 dark:text-slate-300'
                             }`}
-                          title={holiday ? holiday.name : undefined}
+                          title={headerTooltip}
                         >
                           <div className="flex flex-col items-center">
                             <button
@@ -277,17 +297,28 @@ export function AttendanceMatrixView({
                             >
                               <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium flex items-center gap-1">
                                 {dateObj.toLocaleDateString('th-TH', { weekday: 'short' })}
+                                {isActivity && <span>🎯</span>}
+                                {isNoClass && <span>📅</span>}
                                 {isGovHoliday && <span>🏖️</span>}
                               </span>
-                              <span className={`text-sm font-black ${isGovHoliday ? 'text-amber-950 dark:text-amber-200' : 'text-indigo-800 dark:text-indigo-300'} group-hover/btn:underline`}>
+                              <span className={`text-sm font-black ${isActivity ? 'text-violet-950 dark:text-violet-200' : isNoClass ? 'text-sky-950 dark:text-sky-200' : isGovHoliday ? 'text-amber-950 dark:text-amber-200' : 'text-indigo-800 dark:text-indigo-300'} group-hover/btn:underline`}>
                                 {day} {month}
                               </span>
                               <span className="text-[9px] text-indigo-600 dark:text-indigo-300 font-bold bg-white/90 dark:bg-slate-800 hover:bg-white dark:hover:bg-slate-700 px-1.5 py-0.5 rounded-md border border-indigo-200/80 dark:border-slate-700 mt-0.5 opacity-80 group-hover/btn:opacity-100 shadow-xs">
                                 เช็คทั้งห้อง
                               </span>
                             </button>
-                            {isGovHoliday && (
-                              <span className="text-[9px] font-bold text-amber-800 truncate max-w-[84px] leading-tight mt-0.5" title={holiday.name}>
+                            {(isActivity || isNoClass || isGovHoliday) && holiday && (
+                              <span
+                                className={`text-[9px] font-bold truncate max-w-[84px] leading-tight mt-0.5 ${
+                                  isActivity
+                                    ? 'text-violet-800 dark:text-violet-300'
+                                    : isNoClass
+                                      ? 'text-sky-800 dark:text-sky-300'
+                                      : 'text-amber-800 dark:text-amber-300'
+                                }`}
+                                title={headerTooltip}
+                              >
                                 {holiday.name}
                               </span>
                             )}

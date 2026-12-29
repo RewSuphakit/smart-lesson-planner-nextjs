@@ -4,6 +4,7 @@ export * from './ThaiDateRangePicker';
 export * from './MobileStudentAttendanceCard';
 export * from './DesktopStudentRow';
 export * from './AttendanceRetroactiveModal';
+export * from './AttendanceDayNoteModal';
 export * from './AttendanceHistoryModal';
 export * from './AttendanceStatsBar';
 export * from './AttendanceClassroomSelector';

@@ -25,26 +25,44 @@ export const MemoizedAttendanceCell = memo(({
   popoverRef,
   holiday
 }: MemoizedAttendanceCellProps) => {
-  const isGovHoliday = holiday?.type === 'government';
+  const isGovHoliday = holiday?.type === 'government' || holiday?.type === 'school_holiday';
+  const isActivity = holiday?.type === 'activity';
+  const isNoClass = holiday?.type === 'no_class';
   const isWeekend = holiday?.type === 'weekend';
   const shortTime = formatCheckInTime(checkedAt);
   const fullTime = formatCheckInFullDateTime(checkedAt);
 
+  const emptyTitle = holiday
+    ? `${isActivity ? 'วันกิจกรรม' : isNoClass ? 'งดการเรียนการสอน' : 'วันหยุด'}: ${holiday.name}${holiday.note ? ` (${holiday.note})` : ''} — คลิกเพื่อลงชื่อย้อนหลัง`
+    : 'คลิกเพื่อลงชื่อย้อนหลัง';
+
   return (
-    <td className={`p-2 border-r border-indigo-100/40 text-center relative h-14 min-w-[80px] transition-colors ${isGovHoliday ? 'bg-amber-50/40' : isWeekend ? 'bg-slate-50/50' : ''
+    <td className={`p-2 border-r border-indigo-100/40 text-center relative h-14 min-w-[80px] transition-colors ${isActivity
+      ? 'bg-violet-50/40 dark:bg-violet-950/20'
+      : isNoClass
+        ? 'bg-sky-50/40 dark:bg-sky-950/20'
+        : isGovHoliday
+          ? 'bg-amber-50/40 dark:bg-amber-950/20'
+          : isWeekend
+            ? 'bg-slate-50/50 dark:bg-slate-800/30'
+            : ''
       }`}>
       {!status ? (
         <button
           onClick={onEditClick}
-          className={`w-8 h-8 rounded-full border flex items-center justify-center mx-auto transition-all text-xs font-semibold touch-manipulation ${isGovHoliday
-            ? 'border-amber-300 bg-amber-100/80 text-amber-800 hover:bg-amber-200 hover:border-amber-400 shadow-sm'
-            : isWeekend
-              ? 'border-slate-200 bg-slate-100/80 text-slate-400 hover:bg-slate-200'
-              : 'border-dashed border-slate-300 hover:border-indigo-400 hover:bg-indigo-50 text-slate-400 hover:text-indigo-600'
+          className={`w-8 h-8 rounded-full border flex items-center justify-center mx-auto transition-all text-xs font-semibold touch-manipulation ${isActivity
+            ? 'border-violet-300 bg-violet-100/80 text-violet-800 hover:bg-violet-200 hover:border-violet-400 shadow-sm'
+            : isNoClass
+              ? 'border-sky-300 bg-sky-100/80 text-sky-800 hover:bg-sky-200 hover:border-sky-400 shadow-sm'
+              : isGovHoliday
+                ? 'border-amber-300 bg-amber-100/80 text-amber-800 hover:bg-amber-200 hover:border-amber-400 shadow-sm'
+                : isWeekend
+                  ? 'border-slate-200 bg-slate-100/80 text-slate-400 hover:bg-slate-200'
+                  : 'border-dashed border-slate-300 hover:border-indigo-400 hover:bg-indigo-50 text-slate-400 hover:text-indigo-600'
             }`}
-          title={holiday ? `วันหยุด: ${holiday.name} (คลิกเพื่อลงชื่อย้อนหลัง)` : 'คลิกเพื่อลงชื่อย้อนหลัง'}
+          title={emptyTitle}
         >
-          {isGovHoliday ? '🏖️' : '+'}
+          {isActivity ? '🎯' : isNoClass ? '📅' : isGovHoliday ? '🏖️' : '+'}
         </button>
       ) : (
         <button
@@ -114,7 +132,9 @@ export const MemoizedAttendanceCell = memo(({
   prev.checkedAt === next.checkedAt &&
   prev.isEditing === next.isEditing &&
   prev.holiday?.date === next.holiday?.date &&
-  prev.holiday?.type === next.holiday?.type
+  prev.holiday?.type === next.holiday?.type &&
+  prev.holiday?.name === next.holiday?.name &&
+  prev.holiday?.note === next.holiday?.note
 ));
 
 MemoizedAttendanceCell.displayName = 'MemoizedAttendanceCell';

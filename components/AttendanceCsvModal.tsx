@@ -74,6 +74,15 @@ interface DetailedRow {
   status: string;
 }
 
+interface DayNoteMapItem {
+  id: number;
+  date: string;
+  type: string;
+  title: string;
+  note?: string | null;
+  scope: string;
+}
+
 interface ColumnOption {
   id: string;
   label: string;
@@ -115,6 +124,7 @@ export default function AttendanceCsvModal({
   const [summaryList, setSummaryList] = useState<SummaryStudentRow[]>([]);
   const [detailedList, setDetailedList] = useState<DetailedRow[]>([]);
   const [uniqueDates, setUniqueDates] = useState<string[]>([]);
+  const [dayNotes, setDayNotes] = useState<Record<string, DayNoteMapItem>>({});
 
   // Summary Column Definitions
   const summaryColumns: ColumnOption[] = useMemo(() => [
@@ -211,6 +221,7 @@ export default function AttendanceCsvModal({
         setSummaryList(d.summaryList || []);
         setDetailedList(d.detailedList || []);
         setUniqueDates(d.uniqueDates || []);
+        setDayNotes(d.dayNotes || {});
         setSections(d.sections || []);
         setHasMultipleSections(Boolean(d.hasMultipleSections));
         setSharedBranch(d.sharedBranch || null);
@@ -352,7 +363,11 @@ export default function AttendanceCsvModal({
         ]);
       } else {
         // Matrix
-        headers = ['รหัสนักเรียน', 'ชื่อ-นามสกุล', 'ระดับชั้น/ห้อง', ...uniqueDates, 'มา', 'สาย', 'ขาด', 'ลา', 'ขาดสุทธิ', 'ร้อยละ'];
+        const dateHeaders = uniqueDates.map(d => {
+          const dn = dayNotes[d];
+          return dn ? `${d} (${dn.title})` : d;
+        });
+        headers = ['รหัสนักเรียน', 'ชื่อ-นามสกุล', 'ระดับชั้น/ห้อง', ...dateHeaders, 'มา', 'สาย', 'ขาด', 'ลา', 'ขาดสุทธิ', 'ร้อยละ'];
         rows = sectionSummaryList.map(s => [
           s.student_code,
           s.name,
@@ -435,7 +450,11 @@ export default function AttendanceCsvModal({
 
       const buildMatrixSheet = (rowsList: SummaryStudentRow[], subtitleLabel?: string) => {
         const renumbered = rowsList.map((item, idx) => ({ ...item, no: idx + 1 }));
-        const matrixHeaders = ['ลำดับ', 'รหัสนักเรียน', 'ชื่อ-นามสกุล', 'ระดับชั้น/ห้อง', ...uniqueDates, 'มา', 'สาย', 'ขาด', 'ลา', 'ขาดสุทธิ', 'ร้อยละ'];
+        const dateHeaders = uniqueDates.map(d => {
+          const dn = dayNotes[d];
+          return dn ? `${d} (${dn.title})` : d;
+        });
+        const matrixHeaders = ['ลำดับ', 'รหัสนักเรียน', 'ชื่อ-นามสกุล', 'ระดับชั้น/ห้อง', ...dateHeaders, 'มา', 'สาย', 'ขาด', 'ลา', 'ขาดสุทธิ', 'ร้อยละ'];
         const matrixRows = renumbered.map(s => [
           s.no,
           s.student_code,
@@ -1013,11 +1032,25 @@ export default function AttendanceCsvModal({
                     {hasMultipleSections && (
                       <th className="p-2.5 font-bold text-slate-700 border-r border-slate-200 min-w-[90px]">ห้องย่อย</th>
                     )}
-                    {uniqueDates.map(d => (
-                      <th key={d} className="p-2 text-center font-bold text-slate-700 border-r border-slate-200 min-w-[50px]">
-                        <div className="text-[10px] font-mono">{d.slice(5)}</div>
-                      </th>
-                    ))}
+                    {uniqueDates.map(d => {
+                      const dn = dayNotes[d];
+                      return (
+                        <th
+                          key={d}
+                          className={`p-2 text-center font-bold border-r border-slate-200 min-w-[64px] ${
+                            dn ? 'bg-violet-100/80 text-violet-900' : 'text-slate-700'
+                          }`}
+                          title={dn ? `${dn.title}${dn.note ? ` — ${dn.note}` : ''}` : undefined}
+                        >
+                          <div className="text-[10px] font-mono">{d.slice(5)}</div>
+                          {dn && (
+                            <div className="text-[9px] font-semibold text-violet-700 truncate max-w-[76px] mx-auto">
+                              {dn.title}
+                            </div>
+                          )}
+                        </th>
+                      );
+                    })}
                     <th className="p-2 text-center font-bold text-emerald-700 bg-emerald-100/50">มา</th>
                     <th className="p-2 text-center font-bold text-amber-700 bg-amber-100/50">สาย</th>
                     <th className="p-2 text-center font-bold text-rose-700 bg-rose-100/50">ขาด</th>
@@ -1050,7 +1083,8 @@ export default function AttendanceCsvModal({
                                 st === 'มา' ? 'text-emerald-600' :
                                 st === 'สาย' ? 'text-amber-600' :
                                 st === 'ขาด' ? 'text-rose-600' :
-                                st === 'ลา' ? 'text-blue-600' : 'text-slate-300'
+                                st === 'ลา' ? 'text-blue-600' :
+                                (st === 'กิจกรรม' || st === 'งดสอน' || st === 'วันหยุด') ? 'text-violet-600' : 'text-slate-300'
                               }`}>
                                 {st}
                               </span>

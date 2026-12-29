@@ -17,6 +17,7 @@ import {
   SemesterInfo,
   Student,
   AttendanceRecord,
+  AttendanceDayNote,
   StudentStats,
   ActiveTab,
   ClassFilter,
@@ -163,6 +164,17 @@ export function useAttendanceData({
     queryFn: async () => {
       const statsRes = await api.get(`/attendance?classroom_id=${selectedClass}`);
       return statsRes.data.data || [];
+    },
+    enabled: !!selectedClass,
+    staleTime: 60 * 1000,
+  });
+
+  // ─── Query: Classroom & Semester Day Notes (Display-Only Activity/Special Days) ───
+  const { data: dayNotes = [] } = useQuery<AttendanceDayNote[]>({
+    queryKey: ['attendance-day-notes', selectedClass],
+    queryFn: async () => {
+      const res = await api.get(`/attendance/day-notes?classroom_id=${selectedClass}`);
+      return res.data.data || [];
     },
     enabled: !!selectedClass,
     staleTime: 60 * 1000,
@@ -499,16 +511,50 @@ export function useAttendanceData({
     };
   }, [statsMap]);
 
-  // ─── Holidays & Matrix Derived State ───
-  const holidayMap = useMemo(() => {
-    if (!matrixStartDate || !matrixEndDate) return {} as Record<string, HolidayInfo>;
-    const list = getThaiHolidays(matrixStartDate, matrixEndDate);
-    const map: Record<string, HolidayInfo> = {};
-    list.forEach(h => {
-      map[h.date] = h;
+  // ─── Holidays, Day Notes & Matrix Derived State ───
+  const dayNoteByDate = useMemo(() => {
+    const map = new Map<string, AttendanceDayNote>();
+    dayNotes.forEach(dn => {
+      map.set(dn.date, dn);
     });
     return map;
-  }, [matrixStartDate, matrixEndDate]);
+  }, [dayNotes]);
+
+  const selectedDateNote = useMemo(() => {
+    return dayNoteByDate.get(date) ?? null;
+  }, [dayNoteByDate, date]);
+
+  const rangeDayNotes = useMemo(() => {
+    if (!matrixStartDate || !matrixEndDate) return dayNotes;
+    return dayNotes.filter(dn => dn.date >= matrixStartDate && dn.date <= matrixEndDate);
+  }, [dayNotes, matrixStartDate, matrixEndDate]);
+
+  const holidayMap = useMemo(() => {
+    const map: Record<string, HolidayInfo> = {};
+    if (matrixStartDate && matrixEndDate) {
+      const list = getThaiHolidays(matrixStartDate, matrixEndDate);
+      list.forEach(h => {
+        map[h.date] = h;
+      });
+    }
+    rangeDayNotes.forEach(dn => {
+      const mappedType: HolidayInfo['type'] =
+        dn.type === 'holiday'
+          ? 'school_holiday'
+          : dn.type === 'no_class'
+            ? 'no_class'
+            : 'activity';
+      map[dn.date] = {
+        date: dn.date,
+        name: dn.title,
+        type: mappedType,
+        note: dn.note,
+        scope: dn.scope,
+        dayNoteId: dn.id,
+      };
+    });
+    return map;
+  }, [matrixStartDate, matrixEndDate, rangeDayNotes]);
 
   const teachingDayGovHolidays = useMemo(() => {
     return Object.values(holidayMap).filter(h => {
@@ -539,8 +585,12 @@ export function useAttendanceData({
       });
     }
 
+    rangeDayNotes.forEach(dn => {
+      dates.add(dn.date);
+    });
+
     return Array.from(dates).sort();
-  }, [matrixRecords, matrixStartDate, matrixEndDate, teachingDays]);
+  }, [matrixRecords, matrixStartDate, matrixEndDate, teachingDays, rangeDayNotes]);
 
   const matrixRecordMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -665,6 +715,9 @@ export function useAttendanceData({
     getStudentStats,
     holidayMap,
     teachingDayGovHolidays,
+    dayNotes,
+    rangeDayNotes,
+    selectedDateNote,
     matrixDates,
     matrixRecordMap,
     matrixTimeMap,

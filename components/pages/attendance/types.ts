@@ -46,6 +46,7 @@ export interface Classroom {
   semester_start_date?: string | null;
   semester_end_date?: string | null;
   current_week?: number | null;
+  semester_id?: number | null;
   student_count?: number;
 }
 
@@ -134,6 +135,22 @@ export interface SectionDailyStats {
 }
 
 export type AttendanceStatusType = 'present' | 'late' | 'absent' | 'leave';
+
+export type DayNoteType = 'activity' | 'holiday' | 'no_class';
+
+export type DayNoteScope = 'classroom' | 'semester';
+
+export interface AttendanceDayNote {
+  id: number;
+  user_id: number;
+  semester_id: number | null;
+  classroom_id: number | null;
+  scope: DayNoteScope;
+  date: string;
+  type: DayNoteType;
+  title: string;
+  note: string | null;
+}
 
 export type ClassFilter = 'all' | 'today' | 'pvch' | 'pvs';
 

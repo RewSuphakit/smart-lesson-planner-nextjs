@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { requireAuth, AuthError, handleAuthError } from '@/lib/auth';
 import { normalizeAttendanceDate } from '@/lib/formatters';
+import { getClassroomDayNotes, FormattedDayNote } from '@/lib/attendanceDayNoteService';
 import * as XLSX from 'xlsx';
 import {
   buildStudentSectionGroups,
@@ -32,6 +33,12 @@ const THAI_STATUS_FULL: Record<string, string> = {
   late: 'สาย',
   absent: 'ขาด',
   leave: 'ลา',
+};
+
+const DAY_NOTE_SHORT_LABEL: Record<string, string> = {
+  activity: 'กิจกรรม',
+  holiday: 'วันหยุด',
+  no_class: 'งดสอน',
 };
 
 export async function GET(request: NextRequest) {
@@ -78,8 +85,8 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ message: 'Invalid date format' }, { status: 400 });
     }
 
-    // Fetch students, range records, and overall grouped counts in parallel
-    const [rawStudents, allRecords, overallCountsGrouped] = await Promise.all([
+    // Fetch students, range records, overall grouped counts, and day notes in parallel
+    const [rawStudents, allRecords, overallCountsGrouped, dayNotesList] = await Promise.all([
       prisma.student.findMany({
         where: { classroomId: Number(classroomId), userId: user.id },
         select: { id: true, name: true, studentCode: true, gradeLevel: true, branch: true },
@@ -96,8 +103,14 @@ export async function GET(request: NextRequest) {
         by: ['studentId', 'status'],
         where: { classroomId: Number(classroomId) },
         _count: true,
-      })
+      }),
+      getClassroomDayNotes(user.id, Number(classroomId), startDate || undefined, endDate || undefined),
     ]);
+
+    const dayNoteByDate = new Map<string, FormattedDayNote>();
+    for (const dn of dayNotesList || []) {
+      dayNoteByDate.set(dn.date, dn);
+    }
 
     const sortedAllStudents = [...rawStudents].sort(compareStudentsBySectionAndCode);
     const { groups: sectionGroups, hasMultipleSections, sharedBranch } = buildStudentSectionGroups(sortedAllStudents);
@@ -163,6 +176,11 @@ export async function GET(request: NextRequest) {
         uniqueDatesSet.add(dateStr);
         records.push({ studentId: r.studentId, dateStr, status: r.status });
       }
+    }
+
+    // Include activity / special day note dates in display columns (display-only; never counted in attendance stats)
+    for (const dnDate of dayNoteByDate.keys()) {
+      uniqueDatesSet.add(dnDate);
     }
 
     const uniqueDates = Array.from(uniqueDatesSet).sort();
@@ -254,11 +272,16 @@ export async function GET(request: NextRequest) {
           ['', '', '', '', '', '']
         ];
 
+        const dateColumnHeaders = uniqueDates.map(d => {
+          const dn = dayNoteByDate.get(d);
+          return dn ? `${d} (${dn.title})` : d;
+        });
+
         const headers = [
           'รหัสนักเรียน',
           'ชื่อ-นามสกุล',
           'ระดับชั้น/ห้อง',
-          ...uniqueDates,
+          ...dateColumnHeaders,
           'มา (ครั้ง)',
           'สาย (ครั้ง)',
           'ขาด (ครั้ง)',
@@ -302,7 +325,12 @@ export async function GET(request: NextRequest) {
 
           for (const dateStr of uniqueDates) {
             const st = stuDateMap?.get(dateStr);
-            studentRow.push(st ? (THAI_STATUS_SHORT[st] ?? '-') : '-');
+            if (st) {
+              studentRow.push(THAI_STATUS_SHORT[st] ?? '-');
+            } else {
+              const dn = dayNoteByDate.get(dateStr);
+              studentRow.push(dn ? (DAY_NOTE_SHORT_LABEL[dn.type] ?? 'กิจกรรม') : '-');
+            }
           }
 
           if (uniqueDates.length > 0) {
@@ -416,7 +444,12 @@ export async function GET(request: NextRequest) {
         const dateStatusMap: Record<string, string> = {};
         for (const d of uniqueDates) {
           const st = stuDateMap?.get(d);
-          dateStatusMap[d] = st ? (THAI_STATUS_SHORT[st] ?? '-') : '-';
+          if (st) {
+            dateStatusMap[d] = THAI_STATUS_SHORT[st] ?? '-';
+          } else {
+            const dn = dayNoteByDate.get(d);
+            dateStatusMap[d] = dn ? (DAY_NOTE_SHORT_LABEL[dn.type] ?? 'กิจกรรม') : '-';
+          }
         }
 
         return {
@@ -481,6 +514,19 @@ export async function GET(request: NextRequest) {
             count: g.students.length,
           })),
           uniqueDates,
+          dayNotes: Object.fromEntries(
+            Array.from(dayNoteByDate.entries()).map(([k, v]) => [
+              k,
+              {
+                id: v.id,
+                date: v.date,
+                type: v.type,
+                title: v.title,
+                note: v.note,
+                scope: v.scope,
+              },
+            ])
+          ),
           summaryStats: {
             totalStudents: students.length,
             recordsCount: records.length,

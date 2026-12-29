@@ -191,6 +191,21 @@ export const BulkRecordAttendanceSchema = z.object({
   records: z.array(RecordAttendanceSchema).min(1, 'At least one attendance record is required'),
 });
 
+// ==================== Attendance Day Note Schemas ====================
+export const DayNoteTypeEnum = z.enum(['activity', 'holiday', 'no_class']);
+
+export const UpsertDayNoteSchema = z.object({
+  classroom_id: z.coerce.number().int().positive('Classroom ID must be a positive integer'),
+  date: z.string().refine((d) => !isNaN(Date.parse(d)), 'Invalid date format'),
+  type: DayNoteTypeEnum.optional().default('activity'),
+  title: z.string().trim().min(1, 'กรุณาระบุชื่อกิจกรรมหรือหมายเหตุ').max(120, 'ชื่อต้องไม่เกิน 120 ตัวอักษร'),
+  note: z.preprocess(
+    (val) => (typeof val === 'string' && val.trim() === '' ? null : val),
+    z.string().trim().max(1000, 'หมายเหตุต้องไม่เกิน 1000 ตัวอักษร').nullable().optional()
+  ),
+  scope: z.enum(['classroom', 'semester']).optional().default('classroom'),
+});
+
 // ==================== Score Schemas ====================
 export const ScoreStructureItemSchema = z.object({
   lesson_number: z.coerce.number().int().min(1, 'Lesson number must be at least 1'),

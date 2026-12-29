@@ -139,8 +139,8 @@ export default function GradesSettingsDrawer({
     if (!isExact100) {
       const confirmSave = window.confirm(
         `คำเตือน: ผลรวมค่าน้ำหนักปัจจุบันคือ ${totalWeightSum}% (ไม่เท่ากับ 100%)\n` +
-          `ระบบจะใช้ ${totalWeightSum}% เป็นฐานหารเฉลี่ยคะแนนของนักเรียน\n\n` +
-          `คุณต้องการบันทึกข้อมูลหรือไม่?`
+        `ระบบจะใช้ ${totalWeightSum}% เป็นฐานหารเฉลี่ยคะแนนของนักเรียน\n\n` +
+        `คุณต้องการบันทึกข้อมูลหรือไม่?`
       );
       if (!confirmSave) return;
     }
@@ -184,11 +184,10 @@ export default function GradesSettingsDrawer({
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold text-slate-600">ผลรวม:</span>
             <span
-              className={`px-3 py-1 rounded-full text-xs font-extrabold flex items-center gap-1.5 ${
-                isExact100
+              className={`px-3 py-1 rounded-full text-xs font-extrabold flex items-center gap-1.5 ${isExact100
                   ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                   : 'bg-rose-100 text-rose-800 border border-rose-300'
-              }`}
+                }`}
             >
               {isExact100 ? (
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />

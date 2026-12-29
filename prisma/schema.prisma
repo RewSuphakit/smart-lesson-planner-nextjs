@@ -31,6 +31,12 @@ enum AttendanceStatus {
   leave
 }
 
+enum DayNoteType {
+  activity
+  holiday
+  no_class
+}
+
 enum EntryType {
   lecture
   lab
@@ -76,6 +82,7 @@ model User {
   weeklySchedules WeeklySchedule[]
   semesters   Semester[]
   lineChannelConfigs LineChannelConfig[]
+  attendanceDayNotes AttendanceDayNote[]
 
   @@map("users")
 }
@@ -138,6 +145,7 @@ model Classroom {
   studentScores   StudentScore[]
   weeklySchedules WeeklySchedule[]
   lineBindings    LineBinding[]
+  attendanceDayNotes AttendanceDayNote[]
 
   @@index([semesterId], map: "idx_classrooms_semester")
   @@index([userId, semesterId], map: "idx_classrooms_user_semester")
@@ -195,6 +203,29 @@ model Attendance {
   @@index([classroomId, studentId, status], map: "idx_attendance_classroom_student_status")
   @@index([date], map: "idx_attendance_date")
   @@map("attendance")
+}
+
+// ==================== Attendance Day Notes ====================
+model AttendanceDayNote {
+  id          Int         @id @default(autoincrement())
+  userId      Int         @map("user_id")
+  semesterId  Int?        @map("semester_id")
+  classroomId Int?        @map("classroom_id")
+  date        DateTime    @db.Date
+  type        DayNoteType @default(activity)
+  title       String      @db.VarChar(120)
+  note        String?     @db.Text
+  createdAt   DateTime    @default(now()) @map("created_at")
+  updatedAt   DateTime    @updatedAt @map("updated_at")
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  semester  Semester?  @relation(fields: [semesterId], references: [id], onDelete: Cascade)
+  classroom Classroom? @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+
+  @@index([userId, date], map: "idx_day_notes_user_date")
+  @@index([classroomId, date], map: "idx_day_notes_classroom_date")
+  @@index([semesterId, date], map: "idx_day_notes_semester_date")
+  @@map("attendance_day_notes")
 }
 
 // ==================== Grade Criteria ====================
@@ -269,6 +300,7 @@ model Semester {
   user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   classrooms       Classroom[]
   weeklySchedules  WeeklySchedule[]
+  attendanceDayNotes AttendanceDayNote[]
 
   @@unique([userId, termNumber, academicYear], map: "unique_semester_per_user")
   @@index([userId], map: "idx_semester_user")

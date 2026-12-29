@@ -1,7 +1,10 @@
 export interface HolidayInfo {
   date: string; // YYYY-MM-DD
   name: string;
-  type: 'government' | 'weekend';
+  type: 'government' | 'weekend' | 'activity' | 'school_holiday' | 'no_class';
+  note?: string | null;
+  scope?: 'classroom' | 'semester';
+  dayNoteId?: number;
 }
 
 // Fixed Thai Holidays (MM-DD)
